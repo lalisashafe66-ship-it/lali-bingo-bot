@@ -1824,13 +1824,13 @@ $promoCfg = getActiveDepositPromo($pdo);
         $targetPlayerId = (string)$parsed['player_id'];
         $amount         = (float)$parsed['amount'];
 
-        if ($kind === 'deposit') {
+if ($kind === 'deposit') {
             $depTable = null;
             $depRow = null;
             if ($recId > 0) {
                 foreach (['transactions', 'deposits'] as $tbl) {
                     if (tableExists($pdo, $tbl)) {
-                        $dStmt = $pdo->prepare("SELECT id, telegram_id, amount, status FROM {$tbl} WHERE id = ? LIMIT 1");
+                        $dStmt = $pdo->prepare("SELECT * FROM {$tbl} WHERE id = ? LIMIT 1");
                         $dStmt->execute([$recId]);
                         $found = $dStmt->fetch(PDO::FETCH_ASSOC);
                         if ($found) {
@@ -1843,11 +1843,16 @@ $promoCfg = getActiveDepositPromo($pdo);
             }
 
             if ($depRow) {
-                if ($targetPlayerId === '' && isset($depRow['telegram_id'])) {
+                if ($targetPlayerId === '' && !empty($depRow['telegram_id'])) {
                     $targetPlayerId = trim((string)$depRow['telegram_id']);
                 }
-                if ($amount <= 0 && isset($depRow['amount'])) {
+                if ($amount <= 0 && isset($depRow['amount']) && $depRow['amount'] !== null && $depRow['amount'] !== '') {
                     $amount = round((float)$depRow['amount'], 2);
+                }
+                if ($amount <= 0 && !empty($depRow['full_message'])) {
+                    if (preg_match('/(\d+(?:\.\d{1,2})?)\s*(?:ብር|ETB)\b/i', (string)$depRow['full_message'], $m)) {
+                        $amount = round((float)$m[1], 2);
+                    }
                 }
                 $curStatus = strtolower(trim((string)($depRow['status'] ?? 'pending')));
                 if ($curStatus !== '' && $curStatus !== 'pending') {
@@ -1862,10 +1867,20 @@ $promoCfg = getActiveDepositPromo($pdo);
                 }
             }
 
-            if ($targetPlayerId === '' || $amount <= 0) {
-                throw new RuntimeException("Missing player_id ({$targetPlayerId}) or amount ({$amount}) in {$data}");
+            if ($targetPlayerId === '' || ($isApprove && $amount <= 0)) {
+                tgPost($token, 'answerCallbackQuery', [
+                    'callback_query_id' => $cbId,
+                    'text'              => "Cannot approve #{$recId}: missing player_id ({$targetPlayerId}) or invalid amount ({$amount}).",
+                    'show_alert'        => true,
+                ]);
+                http_response_code(200);
+                echo "OK";
+                exit;
             }
 
+
+
+        
             clearAbortedPdo($pdo);
             $ts = nowTimestampText();
 
