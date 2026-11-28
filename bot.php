@@ -1862,7 +1862,8 @@ $promoCfg = getActiveDepositPromo($pdo);
                 }
             }
 
-            if ($targetPlayerId === '' || $amount <= 0) {
+            //if ($targetPlayerId === '' || $amount <= 0) {
+            if ($targetPlayerId === '' || ($isApprove && $amount <= 0)) {
                 throw new RuntimeException("Missing player_id ({$targetPlayerId}) or amount ({$amount}) in {$data}");
             }
 
