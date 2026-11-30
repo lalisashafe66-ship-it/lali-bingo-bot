@@ -378,12 +378,35 @@ function buildWithdrawMethodKeyboard(): array {
     ];
 }
 
-function parseWithdrawAmountFromText(string $input): float {
-    if (preg_match('/(\d+(?:\.\d{1,2})?)\s*(?:ብር|ETB)\b/i', $input, $m)) {
+function parseDepositAmountFromText(string $input): float {
+    $normalized = preg_replace('/(?<=\d),(?=\d{3}(?:\D|$))/', '', $input) ?? $input;
+
+    if (preg_match('/(\d+(?:\.\d{1,2})?)\s*(?:ብር|ETB)\b/i', $normalized, $m)) {
         return round((float)$m[1], 2);
     }
 
-    preg_match_all('/\b(\d+(?:\.\d{1,2})?)\b/', $input, $allNums);
+    preg_match_all('/\b(\d+(?:\.\d{1,2})?)\b/', $normalized, $allNums);
+    foreach (($allNums[1] ?? []) as $numStr) {
+        $digitsOnly = preg_replace('/\D+/', '', (string)$numStr) ?? '';
+        if (strlen($digitsOnly) < 9) {
+            $val = round((float)$numStr, 2);
+            if ($val > 0) {
+                return $val;
+            }
+        }
+    }
+
+    return 0.00;
+}
+
+function parseWithdrawAmountFromText(string $input): float {
+    $normalized = preg_replace('/(?<=\d),(?=\d{3}(?:\D|$))/', '', $input) ?? $input;
+
+    if (preg_match('/(\d+(?:\.\d{1,2})?)\s*(?:ብር|ETB)\b/i', $normalized, $m)) {
+        return round((float)$m[1], 2);
+    }
+
+    preg_match_all('/\b(\d+(?:\.\d{1,2})?)\b/', $normalized, $allNums);
     $candidates = [];
     foreach (($allNums[1] ?? []) as $numStr) {
         $digitsOnly = preg_replace('/\D+/', '', (string)$numStr) ?? '';
@@ -1362,20 +1385,20 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
         $pdo = getBingoPdo();
         clearAbortedPdo($pdo);
 
-$methodKey = strtolower((string)$depPick[1]);
+        $methodKey = strtolower((string)$depPick[1]);
         $isBank = ($methodKey === 'bank');
         $methodLabel = $isBank ? 'Bank Account (CBE)' : 'Telebirr';
         $accountNum = $isBank ? '1000171689116' : '0917461538';
 
         if ($fromId !== '') {
             setUserBotState($pdo, $fromId, 'awaiting_deposit_msg:' . $methodKey);
-}
+        }
 
-$promoCfg = getActiveDepositPromo($pdo);
+        $promoCfg = getActiveDepositPromo($pdo);
         $promoLine = '';
         if (!empty($promoCfg['active']) && $fromId !== '' && isPlayerEligibleForPromo($pdo, $fromId, (string)$promoCfg['target_group'])) {
             $promoLine = "\n🎁 *Active Promo:* Deposit 50+ ETB → *+20 ETB* bonus | 100+ ETB → *+30 ETB* bonus!\n";
-}
+        }
 
         tgPost($token, 'answerCallbackQuery', [
             'callback_query_id' => $cbId,
@@ -1385,14 +1408,14 @@ $promoCfg = getActiveDepositPromo($pdo);
 
         if ($adminMsgId > 0) {
             tgPost($token, 'editMessageText', [
-'chat_id'      => $adminChat,
+                'chat_id'      => $adminChat,
                 'message_id'   => $adminMsgId,
                 'text'         => "💳 *{$methodLabel}* (Min: *10 ETB*)\n"
                                 . "Account: `{$accountNum}` (LALISA SHAFE)\n"
                                 . $promoLine . "\n"
                                 . "Send your payment SMS / confirmation message next to submit for approval.",
                 'parse_mode'   => 'Markdown',
-'reply_markup' => ['inline_keyboard' => []],
+                'reply_markup' => ['inline_keyboard' => []],
             ]);
         }
 
@@ -1401,11 +1424,6 @@ $promoCfg = getActiveDepositPromo($pdo);
         exit;
     }
 
-
-
-
-
-    
     if (preg_match('/^select_wd_method:(telebirr|bank)$/i', trim($data), $wdPick)) {
         $pdo = getBingoPdo();
         clearAbortedPdo($pdo);
@@ -1821,8 +1839,8 @@ $promoCfg = getActiveDepositPromo($pdo);
         $kind           = $parsed['kind'];
         $isApprove      = $parsed['is_approve'];
         $recId          = (int)$parsed['record_id'];
-        $targetPlayerId = (string)$parsed['player_id'];
-        $amount         = (float)$parsed['amount'];
+        $targetPlayerId = preg_replace('/\D+/', '', (string)$parsed['player_id']) ?? '';
+        $amount         = round((float)$parsed['amount'], 2);
 
         if ($kind === 'deposit') {
             $depTable = null;
@@ -1830,7 +1848,12 @@ $promoCfg = getActiveDepositPromo($pdo);
             if ($recId > 0) {
                 foreach (['transactions', 'deposits'] as $tbl) {
                     if (tableExists($pdo, $tbl)) {
-                        $dStmt = $pdo->prepare("SELECT id, telegram_id, amount, status FROM {$tbl} WHERE id = ? LIMIT 1");
+                        $dCols = getTableColumns($pdo, $tbl);
+                        $hasMsgCol = in_array('full_message', $dCols, true);
+                        $selectSql = $hasMsgCol
+                            ? "SELECT id, telegram_id, amount, status, full_message FROM {$tbl} WHERE id = ? LIMIT 1"
+                            : "SELECT id, telegram_id, amount, status FROM {$tbl} WHERE id = ? LIMIT 1";
+                        $dStmt = $pdo->prepare($selectSql);
                         $dStmt->execute([$recId]);
                         $found = $dStmt->fetch(PDO::FETCH_ASSOC);
                         if ($found) {
@@ -1844,10 +1867,13 @@ $promoCfg = getActiveDepositPromo($pdo);
 
             if ($depRow) {
                 if ($targetPlayerId === '' && isset($depRow['telegram_id'])) {
-                    $targetPlayerId = trim((string)$depRow['telegram_id']);
+                    $targetPlayerId = preg_replace('/\D+/', '', (string)$depRow['telegram_id']) ?? '';
                 }
                 if ($amount <= 0 && isset($depRow['amount'])) {
                     $amount = round((float)$depRow['amount'], 2);
+                }
+                if ($amount <= 0 && !empty($depRow['full_message'])) {
+                    $amount = parseDepositAmountFromText((string)$depRow['full_message']);
                 }
                 $curStatus = strtolower(trim((string)($depRow['status'] ?? 'pending')));
                 if ($curStatus !== '' && $curStatus !== 'pending') {
@@ -1862,15 +1888,20 @@ $promoCfg = getActiveDepositPromo($pdo);
                 }
             }
 
-            //if ($targetPlayerId === '' || $amount <= 0) {
+            if ($amount <= 0 && $origText !== '') {
+                $amount = parseDepositAmountFromText($origText);
+            }
+
             if ($targetPlayerId === '' || ($isApprove && $amount <= 0)) {
-                //throw new RuntimeException("Missing player_id ({$targetPlayerId}) or amount ({$amount}) in {$data}");
+                throw new RuntimeException("Missing valid player_id ({$targetPlayerId}) or deposit amount ({$amount}) for callback {$data}");
             }
 
             clearAbortedPdo($pdo);
             $ts = nowTimestampText();
 
             if ($isApprove) {
+                $pdo->beginTransaction();
+
                 $pStmt = $pdo->prepare("SELECT telegram_id, balance, chat_id FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
                 $pStmt->execute([$targetPlayerId]);
                 $pRow = $pStmt->fetch(PDO::FETCH_ASSOC);
@@ -1898,12 +1929,14 @@ $promoCfg = getActiveDepositPromo($pdo);
                 $after = round($before + $amount, 2);
                 $finalAfter = round($after + $promoBonus, 2);
 
-                $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-                    ->execute([$finalAfter, $ts, $canonicalPlayerId]);
+                $updBal = $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?");
+                $updBal->execute([$finalAfter, $ts, $canonicalPlayerId]);
 
                 if ($depTable !== null && $recId > 0) {
-                    $pdo->prepare("UPDATE {$depTable} SET status = 'approved' WHERE id = ?")->execute([$recId]);
+                    $pdo->prepare("UPDATE {$depTable} SET status = 'approved', amount = ? WHERE id = ?")->execute([$amount, $recId]);
                 }
+
+                $pdo->commit();
 
                 addLedger($pdo, $canonicalPlayerId, null, 'deposit', $amount, $before, $after, "Deposit approved by admin");
                 if ($promoBonus > 0) {
@@ -1929,9 +1962,11 @@ $promoCfg = getActiveDepositPromo($pdo);
                               . ($promoBonus > 0 ? "Deposit Promo Bonus: +" . number_format($promoBonus, 2) . " ETB\n" : "")
                               . "New Balance: " . number_format($finalAfter, 2) . " ETB";
             } else {
+                $pdo->beginTransaction();
                 if ($depTable !== null && $recId > 0) {
                     $pdo->prepare("UPDATE {$depTable} SET status = 'rejected' WHERE id = ?")->execute([$recId]);
                 }
+                $pdo->commit();
 
                 $toastText    = "Rejected deposit";
                 $statusLabel  = "\n\n❌ REJECTED by Admin";
@@ -1948,7 +1983,7 @@ $promoCfg = getActiveDepositPromo($pdo);
                 $wdRow = $wStmt->fetch(PDO::FETCH_ASSOC);
                 if ($wdRow) {
                     if ($targetPlayerId === '' && isset($wdRow['telegram_id'])) {
-                        $targetPlayerId = trim((string)$wdRow['telegram_id']);
+                        $targetPlayerId = preg_replace('/\D+/', '', (string)$wdRow['telegram_id']) ?? '';
                     }
                     if ($amount <= 0 && isset($wdRow['amount'])) {
                         $amount = round((float)$wdRow['amount'], 2);
@@ -1975,12 +2010,14 @@ $promoCfg = getActiveDepositPromo($pdo);
             $ts = nowTimestampText();
 
             if ($isApprove) {
+                $pdo->beginTransaction();
                 if ($recId > 0 && $hasWithdrawals) {
                     $pdo->prepare("UPDATE withdrawals SET status = 'approved' WHERE id = ?")->execute([$recId]);
                 }
                 $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
                 $bStmt->execute([$targetPlayerId]);
                 $curBal = round((float)($bStmt->fetchColumn() ?: 0.0), 2);
+                $pdo->commit();
 
                 $toastText    = "Approved withdrawal";
                 $statusLabel  = "\n\n✅ WITHDRAWAL APPROVED";
@@ -1988,6 +2025,7 @@ $promoCfg = getActiveDepositPromo($pdo);
                               . "Approved Amount: " . number_format($amount, 2) . " ETB\n"
                               . "Current Balance: " . number_format($curBal, 2) . " ETB";
             } else {
+                $pdo->beginTransaction();
                 $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
                 $bStmt->execute([$targetPlayerId]);
                 $before = round((float)($bStmt->fetchColumn() ?: 0.0), 2);
@@ -1999,6 +2037,7 @@ $promoCfg = getActiveDepositPromo($pdo);
                 if ($recId > 0 && $hasWithdrawals) {
                     $pdo->prepare("UPDATE withdrawals SET status = 'rejected' WHERE id = ?")->execute([$recId]);
                 }
+                $pdo->commit();
 
                 addLedger($pdo, $targetPlayerId, null, 'withdrawal_refund', $amount, $before, $after, "Withdrawal rejected & refunded");
 
@@ -2098,12 +2137,7 @@ try {
         $methodKey = substr($currentState, strlen('awaiting_deposit_msg:'));
         $methodLabel = ($methodKey === 'bank') ? 'Bank Account (CBE)' : 'Telebirr';
 
-        setUserBotState($pdo, (string)$userId, '');
-
-        $amount = 0.00;
-        if (preg_match('/(\d+(?:\.\d{1,2})?)\s*(?:ብር|ETB)\b/i', $text, $m)) {
-            $amount = round((float)$m[1], 2);
-        }
+        $amount = parseDepositAmountFromText($text);
 
         $promoCfg = getActiveDepositPromo($pdo);
         $previewBonus = 0.00;
@@ -2114,13 +2148,26 @@ try {
         $txRef = 'TG-' . strtoupper(bin2hex(random_bytes(4)));
         $ts = nowTimestampText();
 
-        $ins = $pdo->prepare("
-            INSERT INTO transactions (telegram_id, tx_reference, amount, source, status, created_at, full_message)
-            VALUES (?, ?, ?, ?, 'pending', ?, ?)
-        ");
-        $ins->execute([(string)$userId, $txRef, $amount, 'tg_deposit:' . $methodKey, $ts, $text]);
-        $txId = (int)$pdo->lastInsertId();
+        $pdo->beginTransaction();
+        if (isPostgresPdo($pdo)) {
+            $ins = $pdo->prepare("
+                INSERT INTO transactions (telegram_id, tx_reference, amount, source, status, created_at, full_message)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?)
+                RETURNING id
+            ");
+            $ins->execute([(string)$userId, $txRef, $amount, 'tg_deposit:' . $methodKey, $ts, $text]);
+            $txId = (int)($ins->fetchColumn() ?: 0);
+        } else {
+            $ins = $pdo->prepare("
+                INSERT INTO transactions (telegram_id, tx_reference, amount, source, status, created_at, full_message)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?)
+            ");
+            $ins->execute([(string)$userId, $txRef, $amount, 'tg_deposit:' . $methodKey, $ts, $text]);
+            $txId = (int)$pdo->lastInsertId();
+        }
+        $pdo->commit();
 
+        setUserBotState($pdo, (string)$userId, '');
         addLedger($pdo, (string)$userId, null, 'deposit_pending', $amount, $balanceNum, $balanceNum, "Pending {$methodLabel} deposit (#{$txId})");
 
         if ($adminId !== '') {
