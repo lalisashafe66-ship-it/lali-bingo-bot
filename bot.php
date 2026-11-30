@@ -1,8 +1,18 @@
 <?php
 declare(strict_types=1);
 
-$rawInput = file_get_contents('php://input');
-$update = json_decode((string)$rawInput, true);
+require_once __DIR__ . '/db.php';
+
+header('Content-Type: text/plain; charset=utf-8');
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    echo "OK - Smart_Bingo_Bot webhook endpoint";
+    exit;
+}
+
+$raw = file_get_contents('php://input');
+$update = json_decode($raw ?: '', true);
+
 if (!is_array($update)) {
     http_response_code(200);
     echo "INVALID_JSON";
@@ -366,16 +376,6 @@ function buildWithdrawMethodKeyboard(): array {
             ['text' => '🏦 Bank Account', 'callback_data' => 'select_wd_method:bank'],
         ]],
     ];
-}
-
-function parseDepositAmountFromText(string $input): float {
-    if (preg_match('/(\d+(?:\.\d{1,2})?)\s*(?:ብር|ETB)\b/i', $input, $m)) {
-        return round((float)$m[1], 2);
-    }
-    if (preg_match('/^\s*(\d+(?:\.\d{1,2})?)\s*$/', $input, $mNum)) {
-        return round((float)$mNum[1], 2);
-    }
-    return 0.00;
 }
 
 function parseWithdrawAmountFromText(string $input): float {
@@ -1277,16 +1277,6 @@ function parseAdminCallback(string $data, string $fallbackText = ''): ?array {
         ];
     }
 
-    if (preg_match('/^approve_tx_amt:(\d+):(\d+(?:\.\d{1,2})?)$/i', $trimmed, $amtTxMatch)) {
-        return [
-            'kind'       => 'deposit',
-            'is_approve' => true,
-            'record_id'  => (int)$amtTxMatch[1],
-            'player_id'  => '',
-            'amount'     => round((float)$amtTxMatch[2], 2),
-        ];
-    }
-
     if (preg_match('/^(approve_tx|reject_tx):(\d+)$/i', $trimmed, $txMatch)) {
         return [
             'kind'       => 'deposit',
@@ -1372,20 +1362,20 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
         $pdo = getBingoPdo();
         clearAbortedPdo($pdo);
 
-        $methodKey = strtolower((string)$depPick[1]);
+$methodKey = strtolower((string)$depPick[1]);
         $isBank = ($methodKey === 'bank');
         $methodLabel = $isBank ? 'Bank Account (CBE)' : 'Telebirr';
         $accountNum = $isBank ? '1000171689116' : '0917461538';
 
         if ($fromId !== '') {
             setUserBotState($pdo, $fromId, 'awaiting_deposit_msg:' . $methodKey);
-        }
+}
 
-        $promoCfg = getActiveDepositPromo($pdo);
+$promoCfg = getActiveDepositPromo($pdo);
         $promoLine = '';
         if (!empty($promoCfg['active']) && $fromId !== '' && isPlayerEligibleForPromo($pdo, $fromId, (string)$promoCfg['target_group'])) {
             $promoLine = "\n🎁 *Active Promo:* Deposit 50+ ETB → *+20 ETB* bonus | 100+ ETB → *+30 ETB* bonus!\n";
-        }
+}
 
         tgPost($token, 'answerCallbackQuery', [
             'callback_query_id' => $cbId,
@@ -1395,14 +1385,14 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
 
         if ($adminMsgId > 0) {
             tgPost($token, 'editMessageText', [
-                'chat_id'      => $adminChat,
+'chat_id'      => $adminChat,
                 'message_id'   => $adminMsgId,
                 'text'         => "💳 *{$methodLabel}* (Min: *10 ETB*)\n"
                                 . "Account: `{$accountNum}` (LALISA SHAFE)\n"
                                 . $promoLine . "\n"
-                                . "Send your payment SMS / screenshot next to submit for approval.",
+                                . "Send your payment SMS / confirmation message next to submit for approval.",
                 'parse_mode'   => 'Markdown',
-                'reply_markup' => ['inline_keyboard' => []],
+'reply_markup' => ['inline_keyboard' => []],
             ]);
         }
 
@@ -1411,6 +1401,11 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
         exit;
     }
 
+
+
+
+
+    
     if (preg_match('/^select_wd_method:(telebirr|bank)$/i', trim($data), $wdPick)) {
         $pdo = getBingoPdo();
         clearAbortedPdo($pdo);
@@ -1867,40 +1862,9 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                 }
             }
 
-            if ($targetPlayerId === '') {
-                throw new RuntimeException("Missing player_id for deposit in {$data}");
-            }
-
-            if ($isApprove && $amount <= 0) {
-                if ($recId > 0 && $adminMsgId > 0) {
-                    tgPost($token, 'answerCallbackQuery', [
-                        'callback_query_id' => $cbId,
-                        'text'              => 'Amount is 0.00 ETB. Select deposit amount to credit.',
-                        'show_alert'        => true,
-                    ]);
-                    tgPost($token, 'editMessageText', [
-                        'chat_id'      => $adminChat,
-                        'message_id'   => $adminMsgId,
-                        'text'         => ($origText !== '' ? $origText : "Deposit #{$recId}") . "\n\n⚠️ Amount is 0.00 ETB (e.g., screenshot). Select amount to approve & credit:",
-                        'reply_markup' => [
-                            'inline_keyboard' => [
-                                [
-                                    ['text' => '+10 ETB', 'callback_data' => "approve_tx_amt:{$recId}:10"],
-                                    ['text' => '+20 ETB', 'callback_data' => "approve_tx_amt:{$recId}:20"],
-                                    ['text' => '+50 ETB', 'callback_data' => "approve_tx_amt:{$recId}:50"],
-                                    ['text' => '+100 ETB', 'callback_data' => "approve_tx_amt:{$recId}:100"],
-                                ],
-                                [
-                                    ['text' => '❌ Reject', 'callback_data' => "reject_tx:{$recId}"],
-                                ],
-                            ],
-                        ],
-                    ]);
-                    http_response_code(200);
-                    echo "OK";
-                    exit;
-                }
-                throw new RuntimeException("Missing valid amount ({$amount}) in {$data}");
+            //if ($targetPlayerId === '' || $amount <= 0) {
+            if ($targetPlayerId === '' || ($isApprove && $amount <= 0)) {
+                //throw new RuntimeException("Missing player_id ({$targetPlayerId}) or amount ({$amount}) in {$data}");
             }
 
             clearAbortedPdo($pdo);
@@ -1938,7 +1902,7 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                     ->execute([$finalAfter, $ts, $canonicalPlayerId]);
 
                 if ($depTable !== null && $recId > 0) {
-                    $pdo->prepare("UPDATE {$depTable} SET status = 'approved', amount = ? WHERE id = ?")->execute([$amount, $recId]);
+                    $pdo->prepare("UPDATE {$depTable} SET status = 'approved' WHERE id = ?")->execute([$recId]);
                 }
 
                 addLedger($pdo, $canonicalPlayerId, null, 'deposit', $amount, $before, $after, "Deposit approved by admin");
@@ -2094,12 +2058,7 @@ if (!is_array($message)) {
 
 $chatId    = isset($message['chat']['id']) ? (int)$message['chat']['id'] : 0;
 $userId    = isset($message['from']['id']) ? (int)$message['from']['id'] : $chatId;
-$text      = trim((string)($message['text'] ?? $message['caption'] ?? ''));
-$photoId   = '';
-if (!empty($message['photo']) && is_array($message['photo'])) {
-    $largestPhoto = end($message['photo']);
-    $photoId = trim((string)($largestPhoto['file_id'] ?? ''));
-}
+$text      = trim((string)($message['text'] ?? ''));
 $firstName = trim((string)($message['from']['first_name'] ?? 'Player'));
 $username  = trim((string)($message['from']['username'] ?? ''));
 
@@ -2135,13 +2094,16 @@ try {
         'My ID', '/myid', 'Admin Stats', '/stats', '/menu', '/bonus'
     ], true) || preg_match('/^\/start\b/i', $text);
 
-    if (str_starts_with($currentState, 'awaiting_deposit_msg:') && ($text !== '' || $photoId !== '') && !$isMenuCommand) {
-        $methodKey   = substr($currentState, strlen('awaiting_deposit_msg:'));
+    if (str_starts_with($currentState, 'awaiting_deposit_msg:') && $text !== '' && !$isMenuCommand) {
+        $methodKey = substr($currentState, strlen('awaiting_deposit_msg:'));
         $methodLabel = ($methodKey === 'bank') ? 'Bank Account (CBE)' : 'Telebirr';
 
         setUserBotState($pdo, (string)$userId, '');
 
-        $amount = $text !== '' ? parseDepositAmountFromText($text) : 0.00;
+        $amount = 0.00;
+        if (preg_match('/(\d+(?:\.\d{1,2})?)\s*(?:ብር|ETB)\b/i', $text, $m)) {
+            $amount = round((float)$m[1], 2);
+        }
 
         $promoCfg = getActiveDepositPromo($pdo);
         $previewBonus = 0.00;
@@ -2151,16 +2113,12 @@ try {
 
         $txRef = 'TG-' . strtoupper(bin2hex(random_bytes(4)));
         $ts = nowTimestampText();
-        $storedMsg = $text !== '' ? $text : '[Screenshot Photo]';
-        if ($photoId !== '') {
-            $storedMsg .= ($text !== '' ? "\n" : '') . "photo_file_id:{$photoId}";
-        }
 
         $ins = $pdo->prepare("
             INSERT INTO transactions (telegram_id, tx_reference, amount, source, status, created_at, full_message)
             VALUES (?, ?, ?, ?, 'pending', ?, ?)
         ");
-        $ins->execute([(string)$userId, $txRef, $amount, 'tg_deposit:' . $methodKey, $ts, $storedMsg]);
+        $ins->execute([(string)$userId, $txRef, $amount, 'tg_deposit:' . $methodKey, $ts, $text]);
         $txId = (int)$pdo->lastInsertId();
 
         addLedger($pdo, (string)$userId, null, 'deposit_pending', $amount, $balanceNum, $balanceNum, "Pending {$methodLabel} deposit (#{$txId})");
@@ -2169,25 +2127,15 @@ try {
             $promoPreviewLine = $previewBonus > 0
                 ? "• Eligible Promo Bonus: +" . number_format($previewBonus, 2) . " ETB\n"
                 : "";
-            $msgBody = $text !== '' ? $text : '[Screenshot Photo]';
             $adminMsg = "SMART BINGO — Deposit for Approval (#{$txId})\n\n"
                       . "• Player: {$firstName} (ID: {$userId})\n"
                       . "• Method: {$methodLabel}\n"
                       . "• Amount: " . number_format($amount, 2) . " ETB\n"
                       . $promoPreviewLine
                       . "• Ref: {$txRef}\n"
-                      . "• Message:\n{$msgBody}";
+                      . "• Message:\n{$text}";
 
-            if ($photoId !== '') {
-                tgPost($token, 'sendPhoto', [
-                    'chat_id' => $adminId,
-                    'photo'   => $photoId,
-                    'caption' => substr($adminMsg, 0, 1024),
-                ]);
-            } else {
-                sendPlayerNotification($pdo, $token, $adminId, $adminMsg);
-            }
-
+            sendPlayerNotification($pdo, $token, $adminId, $adminMsg);
             tgPost($token, 'sendMessage', [
                 'chat_id'      => $adminId,
                 'text'         => "Approve or reject Deposit #{$txId} ({$methodLabel}, " . number_format($amount, 2) . " ETB) for {$firstName} ({$userId}):",
@@ -2200,7 +2148,7 @@ try {
             ]);
         }
 
-        $reply = "Your {$methodLabel} deposit submission has been sent for approval.\n"
+        $reply = "Your {$methodLabel} deposit message has been submitted for approval.\n"
                . "Reference: {$txRef}\n"
                . "We will notify you once approved.";
     } elseif (str_starts_with($currentState, 'awaiting_withdraw_msg:') && $text !== '' && !$isMenuCommand) {
