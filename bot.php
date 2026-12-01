@@ -2443,7 +2443,7 @@ try {
                 $reply = "SMART BINGO — Support\n\n"
                        . "Call Phone: 0917461538\n"
                        . "Telegram: @LALISHANGGGBBBA\n\n"
-                       . "Call or message 0917461538 for help with deposits, withdrawals, or game issues.";
+                       . "Please Call us or message us on 0917461538 for help with deposits, withdrawals, or any game issues.";
                 break;
 
             case 'Admin Stats':
