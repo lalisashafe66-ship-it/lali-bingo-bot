@@ -2443,12 +2443,7 @@ try {
                 $reply = "SMART BINGO — Support\n\n"
                        . "Call Phone: 0917461538\n"
                        . "Telegram: @LALISHANGGGBBBA\n\n"
-                       . "Tap the button below to call 0917461538 directly for help with deposits, withdrawals, or game issues.";
-                $inlineMarkup = [
-                    'inline_keyboard' => [[
-                        ['text' => '📞 Call 0917461538', 'url' => 'tel:0917461538'],
-                    ]],
-                ];
+                       . "Call or message 0917461538 for help with deposits, withdrawals, or game issues.";
                 break;
 
             case 'Admin Stats':
