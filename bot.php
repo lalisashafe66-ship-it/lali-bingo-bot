@@ -23,6 +23,7 @@ $token = trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: getenv('BOT_TOKEN') ?: ''
 $adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '730967613'));
 $webAppUrl = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/') . '/index.php';
 $referralBonusEtb = round((float)(getenv('REFERRAL_BONUS_ETB') ?: '5.00'), 2);
+const MAX_REFERRALS_PER_USER = 2; // Give referral bonus for first 2 invited players only
 const PROMO_POST_COOLDOWN_SECONDS = 7200; // 2 hours
 
 if ($token === '') {
@@ -1151,7 +1152,8 @@ function applyJoinReferralBonus(
         $pdo->prepare("UPDATE players SET referred_by = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
             ->execute([$referrerId, $ts, $newUserId]);
 
-        $actualBonus = ($bonusAmount > 0) ? $bonusAmount : 0.00;
+        $maxReferrals = defined('MAX_REFERRALS_PER_USER') ? MAX_REFERRALS_PER_USER : 2;
+        $actualBonus = ($refInvites < $maxReferrals && $bonusAmount > 0) ? $bonusAmount : 0.00;
         $refAfter = round($refBefore + $actualBonus, 2);
         $newInvites = $refInvites + 1;
 
@@ -1220,6 +1222,7 @@ function buildMainMenuKeyboard(string $webAppUrl, bool $isAdmin): array {
         ],
         [
             ['text' => 'My ID'],
+            ['text' => 'Support'],
         ],
     ];
 
@@ -2130,7 +2133,7 @@ try {
     $isMenuCommand = in_array($text, [
         'Deposit', '/deposit', 'Withdraw', '/withdraw', 'My Balance', '/balance',
         'Share & Invite', '/invite', '/share', 'How to Play', '/help',
-        'My ID', '/myid', 'Admin Stats', '/stats', '/menu', '/bonus'
+        'My ID', '/myid', 'Support', '/support', 'Admin Stats', '/stats', '/menu', '/bonus'
     ], true) || preg_match('/^\/start\b/i', $text);
 
     if (str_starts_with($currentState, 'awaiting_deposit_msg:') && $text !== '' && !$isMenuCommand) {
@@ -2290,8 +2293,8 @@ try {
             $cleanRef = preg_replace('/\D+/', '', $cleanRef) ?? '';
             if ($cleanRef !== '' && $cleanRef !== (string)$userId) {
                 $bonusRes = applyJoinReferralBonus($pdo, $token, $adminId, (string)$userId, $firstName, $cleanRef, $referralBonusEtb);
-                if (!empty($bonusRes['awarded']) && $referralBonusEtb > 0) {
-                    $refBonusNote = "\n🎁 Join promotion active! Your inviter received +" . number_format($referralBonusEtb, 2) . " ETB.";
+                if (!empty($bonusRes['awarded']) && !empty($bonusRes['bonus']) && (float)$bonusRes['bonus'] > 0) {
+                    $refBonusNote = "\n🎁 Join promotion active! Your inviter received +" . number_format((float)$bonusRes['bonus'], 2) . " ETB.";
                 }
             }
         }
@@ -2369,8 +2372,9 @@ try {
             case '/invite':
             case '/share':
                 $inviteLink = "https://t.me/{$botUsername}?start=ref_{$userId}";
+                $maxReferrals = defined('MAX_REFERRALS_PER_USER') ? MAX_REFERRALS_PER_USER : 2;
                 $bonusLine = ($referralBonusEtb > 0)
-                    ? "• Join Bonus: +" . number_format($referralBonusEtb, 2) . " ETB per valid friend who joins\n"
+                    ? "• Join Bonus: +" . number_format($referralBonusEtb, 2) . " ETB per valid friend (up to {$maxReferrals} invites)\n"
                     : "• Share your link with friends to join SMART BINGO together\n";
                 $reply = "SMART BINGO — Join & Share Promotion\n\n"
                        . $bonusLine
@@ -2423,6 +2427,14 @@ try {
                        . "Chat ID: {$chatId}\n"
                        . "Balance: {$balanceFormatted} ETB\n"
                        . "Invite Link: {$inviteLink}";
+                break;
+
+            case 'Support':
+            case '/support':
+                $reply = "SMART BINGO — Player Support\n\n"
+                       . "• Phone: +251917461538\n"
+                       . "• Telegram: @LALISHANGGGBBBA\n\n"
+                       . "Call or message if you need help with deposits, withdrawals, or game issues.";
                 break;
 
             case 'Admin Stats':
