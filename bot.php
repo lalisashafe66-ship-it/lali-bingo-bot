@@ -579,11 +579,20 @@ function notifyAdminReferral(
         return;
     }
 
+    $maxReferrals = defined('MAX_REFERRALS_PER_USER') ? MAX_REFERRALS_PER_USER : 2;
+    $maxBonusCap = round($maxReferrals * 5.00, 2); // 10.00 ETB max for first 2 referrals
+
+    if ($newInvites > $maxReferrals) {
+        $bonusLine = "Referral Bonus: +0.00 ETB (Max " . number_format($maxBonusCap, 2) . " ETB reached for first {$maxReferrals} players)";
+    } else {
+        $bonusLine = "Referral Bonus: +" . number_format($bonusAmount, 2) . " ETB";
+    }
+
     $msg = "SMART BINGO — New Player Invite!\n\n"
          . "• Inviter: {$referrerName} (ID: {$referrerId})\n"
          . "• New Friend: {$newUserName} (ID: {$newUserId})\n"
          . "• Inviter Total Invites: {$newInvites}\n"
-         . "• Referral Bonus: +" . number_format($bonusAmount, 2) . " ETB\n"
+         . "• {$bonusLine}\n"
          . "• Inviter New Balance: " . number_format($refNewBalance, 2) . " ETB";
 
     sendPlayerNotification($pdo, $token, $adminId, $msg);
@@ -2431,10 +2440,15 @@ try {
 
             case 'Support':
             case '/support':
-                $reply = "SMART BINGO — Player Support\n\n"
-                       . "• Phone: +251917461538\n"
-                       . "• Telegram: @LALISHANGGGBBBA\n\n"
-                       . "Call or message if you need help with deposits, withdrawals, or game issues.";
+                $reply = "SMART BINGO — Support\n\n"
+                       . "Call Phone: 0917461538\n"
+                       . "Telegram: @LALISHANGGGBBBA\n\n"
+                       . "Tap the button below to call 0917461538 directly for help with deposits, withdrawals, or game issues.";
+                $inlineMarkup = [
+                    'inline_keyboard' => [[
+                        ['text' => '📞 Call 0917461538', 'url' => 'tel:0917461538'],
+                    ]],
+                ];
                 break;
 
             case 'Admin Stats':
