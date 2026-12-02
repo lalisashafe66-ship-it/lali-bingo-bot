@@ -380,6 +380,69 @@
       margin-top: 8px;
     }
 
+    .playroom-top-meta {
+      display: flex;
+      align-items: stretch;
+      justify-content: space-between;
+      gap: 5px;
+      margin-top: 6px;
+      margin-bottom: 6px;
+    }
+
+    .playroom-meta-chip {
+      flex: 1;
+      background: var(--bg-card);
+      border: 1px solid var(--line-border);
+      border-radius: 10px;
+      padding: 4px 5px;
+      text-align: center;
+      min-width: 0;
+    }
+
+    .playroom-meta-chip .m-lbl {
+      display: block;
+      font-size: 0.58rem;
+      color: var(--text-muted);
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    .playroom-meta-chip .m-val {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 900;
+      color: #fff;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .playroom-meta-chip.bonus-chip {
+      border-color: rgba(245, 183, 0, 0.55);
+      background: rgba(245, 183, 0, 0.14);
+    }
+
+    .playroom-meta-chip.bonus-chip .m-val {
+      color: var(--accent-gold);
+    }
+
+    .playroom-exit-btn {
+      background: #dc2626;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 0 11px;
+      font-size: 0.74rem;
+      font-weight: 900;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .playroom-exit-btn:hover {
+      background: #ef4444;
+    }
+
     .caller-card {
       background: var(--bg-card);
       border: 1px solid var(--line-border);
@@ -938,7 +1001,31 @@
 
   <!-- SCREEN 4: ACTIVE PLAYROOM -->
   <section id="screen-playroom" class="container d-none" style="padding-left:10px;padding-right:10px;">
-    <div class="caller-card" style="margin-top:6px;">
+    <div class="playroom-top-meta">
+      <div class="playroom-meta-chip">
+        <span class="m-lbl">Game</span>
+        <span class="m-val" id="play-top-game">--</span>
+      </div>
+      <div class="playroom-meta-chip">
+        <span class="m-lbl">Derash</span>
+        <span class="m-val" id="play-top-derash">0.00</span>
+      </div>
+      <div class="playroom-meta-chip bonus-chip d-none" id="play-top-bonus-chip">
+        <span class="m-lbl">Bonus</span>
+        <span class="m-val" id="play-top-bonus">0</span>
+      </div>
+      <div class="playroom-meta-chip">
+        <span class="m-lbl">Players</span>
+        <span class="m-val" id="play-top-players">1</span>
+      </div>
+      <div class="playroom-meta-chip">
+        <span class="m-lbl">Calls</span>
+        <span class="m-val" id="play-top-calls">0</span>
+      </div>
+      <button type="button" class="playroom-exit-btn" onclick="leaveToSetup()">Exit</button>
+    </div>
+
+    <div class="caller-card" style="margin-top:0;">
       <div class="featured-ball-ring">
         <div class="featured-ball-core">
           <span class="featured-ball-letter" id="play-featured-letter">--</span>
@@ -1138,6 +1225,71 @@
       const qName = (p.get('first_name') || p.get('name') || '').trim();
       if (qName) { sessionStorage.setItem('Smart_bingo_player_name', qName); return qName; }
       return sessionStorage.getItem('Smart_bingo_player_name') || 'Player';
+    }
+
+    function resolveAdminBonusPermit(roomObj = null) {
+      const p = new URLSearchParams(window.location.search);
+      const qPermit = (p.get('bonus_permitted') || p.get('bonus_allowed') || '').toLowerCase();
+      const qBonusAmt = parseFloat(p.get('bonus') || p.get('bonus_amount') || '');
+
+      let permitted = false;
+      let amount = 0;
+
+      if (['1', 'true', 'yes', 'on'].includes(qPermit)) {
+        permitted = true;
+      }
+      if (!isNaN(qBonusAmt) && qBonusAmt > 0) {
+        permitted = true;
+        amount = qBonusAmt;
+      }
+
+      if (roomObj && typeof roomObj === 'object') {
+        if (roomObj.bonus_permitted !== undefined || roomObj.bonus_allowed !== undefined) {
+          permitted = Boolean(roomObj.bonus_permitted ?? roomObj.bonus_allowed);
+        }
+        const rBonus = parseFloat(roomObj.bonus_amount ?? roomObj.bonus ?? 0);
+        if (!isNaN(rBonus) && rBonus > 0) {
+          amount = rBonus;
+          if (roomObj.bonus_permitted === undefined && roomObj.bonus_allowed === undefined) {
+            permitted = true;
+          }
+        }
+      }
+
+      return { permitted, amount };
+    }
+
+    function updatePlayroomTopBar(room) {
+      const gameCode = (room && room.game_code) ? String(room.game_code) : (currentGameCode || '--');
+      const derashVal = Number((room && room.derash !== undefined) ? room.derash : currentDerash).toFixed(2);
+      const playersCount = Math.max(1, Number((room && room.players_count) || 1));
+      const arr = (room && Array.isArray(room.called_numbers)) ? room.called_numbers : calledNumbers;
+      const callsCount = Array.isArray(arr) ? arr.length : 0;
+
+      const gameEl = document.getElementById('play-top-game');
+      const derashEl = document.getElementById('play-top-derash');
+      const playersEl = document.getElementById('play-top-players');
+      const callsEl = document.getElementById('play-top-calls');
+      const bonusChip = document.getElementById('play-top-bonus-chip');
+      const bonusValEl = document.getElementById('play-top-bonus');
+
+      if (gameEl) gameEl.textContent = gameCode;
+      if (derashEl) derashEl.textContent = derashVal;
+      if (playersEl) playersEl.textContent = String(playersCount);
+      if (callsEl) callsEl.textContent = String(callsCount);
+
+      if (bonusChip && bonusValEl) {
+        const permitInfo = resolveAdminBonusPermit(room);
+        if (permitInfo.permitted) {
+          bonusChip.classList.remove('d-none');
+          bonusValEl.textContent = permitInfo.amount > 0
+            ? (Number.isInteger(permitInfo.amount) ? String(permitInfo.amount) : permitInfo.amount.toFixed(2))
+            : 'ON';
+        } else {
+          bonusChip.classList.add('d-none');
+          bonusValEl.textContent = '0';
+        }
+      }
     }
 
     let telegramId = getUserId();
@@ -1929,6 +2081,8 @@
       currentDerash = Number(room.derash || 0);
       const arr = Array.isArray(room.called_numbers) ? room.called_numbers : [];
       const latest = arr.length > 0 ? arr[arr.length - 1] : null;
+
+      updatePlayroomTopBar(room);
 
       document.getElementById('play-game-code').textContent = currentGameCode;
       document.getElementById('play-derash').textContent = currentDerash.toFixed(0);
