@@ -1010,7 +1010,7 @@
         <span class="m-lbl">Derash</span>
         <span class="m-val" id="play-top-derash">0.00</span>
       </div>
-      <div class="playroom-meta-chip bonus-chip d-none" id="play-top-bonus-chip">
+      <div class="playroom-meta-chip bonus-chip" id="play-top-bonus-chip">
         <span class="m-lbl">Bonus</span>
         <span class="m-val" id="play-top-bonus">0</span>
       </div>
@@ -1280,13 +1280,12 @@
 
       if (bonusChip && bonusValEl) {
         const permitInfo = resolveAdminBonusPermit(room);
+        bonusChip.classList.remove('d-none');
         if (permitInfo.permitted) {
-          bonusChip.classList.remove('d-none');
           bonusValEl.textContent = permitInfo.amount > 0
             ? (Number.isInteger(permitInfo.amount) ? String(permitInfo.amount) : permitInfo.amount.toFixed(2))
             : 'ON';
         } else {
-          bonusChip.classList.add('d-none');
           bonusValEl.textContent = '0';
         }
       }
