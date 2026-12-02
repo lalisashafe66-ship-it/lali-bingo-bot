@@ -72,6 +72,23 @@
       box-shadow: 0 0 10px rgba(245, 183, 0, 0.65);
     }
 
+    .top-right-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .refresh-mini-btn {
+      background: var(--bg-card-soft);
+      color: var(--text-main);
+      border: 1px solid var(--line-border);
+      border-radius: 8px;
+      padding: 3px 7px;
+      font-size: 0.7rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
     .balance-box {
       text-align: right;
       cursor: pointer;
@@ -745,9 +762,12 @@
       <span class="brand-diamond"></span>
       <span>Smart Bingo</span>
     </div>
-    <div class="balance-box" onclick="switchTab('wallet')">
-      <span class="balance-label">Balance</span>
-      <button type="button" class="balance-pill" id="balance-display">0.00 ETB</button>
+    <div class="top-right-group">
+      <button type="button" class="refresh-mini-btn" id="refresh-bal-btn" onclick="manualRefreshAccount()">Refresh</button>
+      <div class="balance-box" onclick="switchTab('wallet')">
+        <span class="balance-label">Balance</span>
+        <button type="button" class="balance-pill" id="balance-display">0.00 ETB</button>
+      </div>
     </div>
   </header>
   <div class="top-stripe"></div>
@@ -1142,6 +1162,7 @@
     let gameHistory = [];
     let soundEnabled = true;
     let audioCtx = null;
+    let isJoiningRoom = false;
 
     function updateAuthWarningBanner() {
       const warn = document.getElementById('tg-auth-warning');
@@ -1153,23 +1174,64 @@
       }
     }
 
-    function applyDetectedIdentity() {
+    async function refreshPlayerState() {
+      if (tg) {
+        try { tg.ready(); } catch (_) {}
+        try { tg.expand(); } catch (_) {}
+      }
+
       user = extractTelegramUserFromInitData();
       const detectedId = getUserId();
-      if (detectedId && detectedId !== telegramId) {
+      if (detectedId) {
         telegramId = detectedId;
       }
       playerName = resolveDisplayName();
-      document.getElementById('profile-name').textContent = playerName;
-      document.getElementById('profile-avatar').textContent = (playerName.charAt(0) || 'P').toUpperCase();
-      document.getElementById('profile-id').textContent = telegramId || 'Not connected';
+
+      const nameEl = document.getElementById('profile-name');
+      const avatarEl = document.getElementById('profile-avatar');
+      const idEl = document.getElementById('profile-id');
+      if (nameEl) nameEl.textContent = playerName;
+      if (avatarEl) avatarEl.textContent = (playerName.charAt(0) || 'P').toUpperCase();
+      if (idEl) idEl.textContent = telegramId || 'Not connected';
+
       updateAuthWarningBanner();
-      if (telegramId) {
-        syncBalance();
+
+      if (!telegramId) {
+        return false;
+      }
+
+      try {
+        const res = await fetch(`api.php?action=get_balance&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
+          cache: 'no-store'
+        });
+        const d = await res.json();
+        if (d && d.success && d.balance !== undefined) {
+          updateBalanceUI(d.balance);
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    function applyDetectedIdentity() {
+      refreshPlayerState();
+    }
+
+    async function manualRefreshAccount() {
+      const btn = document.getElementById('refresh-bal-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '...';
+      }
+      await refreshPlayerState();
+      await pollSetupRoomStatus();
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Refresh';
       }
     }
 
-    applyDetectedIdentity();
+    refreshPlayerState();
 
     const DEPOSIT_METHODS = {
       telebirr: {
@@ -1273,7 +1335,7 @@
           msgEl.value = '';
           amtEl.value = '';
           toggleDepositBox(false);
-          syncBalance();
+          refreshPlayerState();
         } else {
           alert(data.error || 'Could not submit deposit.');
         }
@@ -1448,6 +1510,7 @@
       takenCartelas = [];
       document.getElementById('active-stake-label').textContent = stake;
       updatePlayButtonLabel();
+      refreshPlayerState();
       pollSetupRoomStatus();
     }
 
@@ -1496,7 +1559,7 @@
       showOnlyScreen(tab);
       if (tab === 'game') { buildCartelaPickerGrid(); pollSetupRoomStatus(); }
       else if (tab === 'history') { renderHistory(); }
-      syncBalance();
+      refreshPlayerState();
     }
 
     function renderHistory() {
@@ -1686,20 +1749,7 @@
     }
 
     function syncBalance() {
-      if (!telegramId) {
-        updateAuthWarningBanner();
-        return;
-      }
-      fetch(`api.php?action=get_balance&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
-        cache: 'no-store'
-      })
-        .then(r => r.json())
-        .then(d => {
-          if (d.success && d.balance !== undefined) {
-            updateBalanceUI(d.balance);
-          }
-        })
-        .catch(() => {});
+      refreshPlayerState();
     }
 
     function renderHorizontalMasterBoard(containerId, calledSet, latestNum) {
@@ -1789,7 +1839,7 @@
       winnerModalShownForRoom = key;
       stopRoomPolling();
       currentRoomId = null;
-      syncBalance();
+      refreshPlayerState();
       if ('speechSynthesis' in window) {
         try { window.speechSynthesis.cancel(); } catch (_) {}
       }
@@ -1951,11 +2001,11 @@
     }
 
     function pollSetupRoomStatus() {
-      if (currentRoomId) return;
+      if (currentRoomId) return Promise.resolve();
       const gameSec = document.getElementById('screen-game');
-      if (!gameSec || gameSec.classList.contains('d-none')) return;
+      if (!gameSec || gameSec.classList.contains('d-none')) return Promise.resolve();
 
-      fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+      return fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
         cache: 'no-store'
       })
         .then(r => r.json())
@@ -2004,59 +2054,83 @@
       }, 1500);
     }
 
-    function joinSelectedTable() {
-      applyDetectedIdentity();
-      if (!telegramId) {
-        alert('Telegram account not detected. Please open Play Bingo directly from your Telegram bot so your balance can be verified.');
-        return;
+    async function joinSelectedTable() {
+      if (isJoiningRoom) return;
+      isJoiningRoom = true;
+
+      const playBtn = document.getElementById('play-btn');
+      const prevBtnText = playBtn ? playBtn.textContent : 'Play Bingo';
+      if (playBtn) {
+        playBtn.disabled = true;
+        playBtn.textContent = 'Refreshing...';
       }
-      if (selectedCartelaNumbers.length === 0) {
-        alert('Please select at least 1 cartela before playing.');
-        return;
+
+      try {
+        await refreshPlayerState();
+
+        if (!telegramId) {
+          alert('Telegram account not detected. Please open Play Bingo directly from your Telegram bot so your balance can be verified.');
+          return;
+        }
+        if (selectedCartelaNumbers.length === 0) {
+          alert('Please select at least 1 cartela before playing.');
+          return;
+        }
+
+        if (playBtn) {
+          playBtn.textContent = 'Joining...';
+        }
+
+        const tgUsername = (user && user.username) ? user.username : '';
+        const formData = new FormData();
+        formData.append('action', 'join_room');
+        formData.append('telegram_id', telegramId);
+        formData.append('first_name', playerName);
+        formData.append('username', tgUsername);
+        formData.append('stake', selectedStake);
+        formData.append('cartela_numbers', selectedCartelaNumbers.join(','));
+        if (referrerId) formData.append('referrer_id', referrerId);
+
+        const r = await fetch('api.php', { method: 'POST', body: formData });
+        const data = await r.json();
+
+        if (data.already_started && data.room) {
+          startWaitForActiveGame(data.room, data.error || 'Please wait until this game ends; you will start in the next round.');
+          return;
+        }
+        if (!data.success) {
+          const errMsg = data.error || 'Could not join table.';
+          if (errMsg.toLowerCase().includes('balance') || errMsg.toLowerCase().includes('insufficient')) {
+            await refreshPlayerState();
+            alert(errMsg);
+            toggleDepositBox(true);
+          } else {
+            alert(errMsg);
+          }
+          pollSetupRoomStatus();
+          return;
+        }
+
+        lastJoinedCartelas = [...selectedCartelaNumbers];
+        if (data.new_balance !== undefined) updateBalanceUI(data.new_balance);
+        initActivePlayCartelas(selectedCartelaNumbers);
+        lastAnnouncedNumber = null;
+        winnerModalShownForRoom = null;
+        startRoomPolling(data.room_id);
+      } catch (_) {
+        alert('Network error while joining table.');
+      } finally {
+        isJoiningRoom = false;
+        if (playBtn) {
+          playBtn.disabled = false;
+          playBtn.textContent = prevBtnText;
+          updatePlayButtonLabel();
+        }
       }
-
-      const tgUsername = (user && user.username) ? user.username : '';
-      const formData = new FormData();
-      formData.append('action', 'join_room');
-      formData.append('telegram_id', telegramId);
-      formData.append('first_name', playerName);
-      formData.append('username', tgUsername);
-      formData.append('stake', selectedStake);
-      formData.append('cartela_numbers', selectedCartelaNumbers.join(','));
-      if (referrerId) formData.append('referrer_id', referrerId);
-
-      fetch('api.php', { method: 'POST', body: formData })
-        .then(r => r.json())
-        .then(data => {
-          if (data.already_started && data.room) {
-            startWaitForActiveGame(data.room, data.error || 'Please wait until this game ends; you will start in the next round.');
-            return;
-          }
-          if (!data.success) {
-            const errMsg = data.error || 'Could not join table.';
-            if (errMsg.toLowerCase().includes('balance') || errMsg.toLowerCase().includes('insufficient')) {
-              syncBalance();
-              alert(errMsg);
-              toggleDepositBox(true);
-            } else {
-              alert(errMsg);
-            }
-            pollSetupRoomStatus();
-            return;
-          }
-
-          lastJoinedCartelas = [...selectedCartelaNumbers];
-          if (data.new_balance !== undefined) updateBalanceUI(data.new_balance);
-          initActivePlayCartelas(selectedCartelaNumbers);
-          lastAnnouncedNumber = null;
-          winnerModalShownForRoom = null;
-          startRoomPolling(data.room_id);
-        })
-        .catch(() => alert('Network error while joining table.'));
     }
 
-    function requestWithdrawal() {
-      applyDetectedIdentity();
+    async function requestWithdrawal() {
+      await refreshPlayerState();
       if (!telegramId) {
         alert('Telegram account not detected. Please open Play Bingo from your Telegram bot.');
         return;
@@ -2102,16 +2176,15 @@
       }
     }
 
-    setTimeout(applyDetectedIdentity, 350);
-    setTimeout(applyDetectedIdentity, 1000);
-    setInterval(syncBalance, 5000);
+    setTimeout(refreshPlayerState, 350);
+    setTimeout(refreshPlayerState, 1000);
+    setInterval(refreshPlayerState, 5000);
     window.addEventListener('focus', () => {
-      applyDetectedIdentity();
-      syncBalance();
+      refreshPlayerState();
     });
 
     buildCartelaPickerGrid();
-    syncBalance();
+    refreshPlayerState();
     pollSetupRoomStatus();
   </script>
 </body>
