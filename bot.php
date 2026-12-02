@@ -20,7 +20,7 @@ if (!is_array($update)) {
 }
 
 $token = trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: getenv('BOT_TOKEN') ?: ''));
-$adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '730967613'));
+$adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '710967613'));
 $webAppUrl = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/') . '/index.php';
 $referralBonusEtb = round((float)(getenv('REFERRAL_BONUS_ETB') ?: '5.00'), 2);
 const MAX_REFERRALS_PER_USER = 2; // Give referral bonus for first 2 invited players only
@@ -35,6 +35,23 @@ if ($token === '') {
 
 function nowTimestampText(): string {
     return gmdate('Y-m-d H:i:s');
+}
+
+function buildWebAppUrl(string $baseAppUrl, string $telegramId = '', string $firstName = ''): string {
+    $cleanId = preg_replace('/\D+/', '', $telegramId) ?? '';
+    $cleanName = trim($firstName);
+    $query = [];
+    if ($cleanId !== '') {
+        $query['tg_id'] = $cleanId;
+    }
+    if ($cleanName !== '') {
+        $query['first_name'] = $cleanName;
+    }
+    if (!$query) {
+        return $baseAppUrl;
+    }
+    $sep = str_contains($baseAppUrl, '?') ? '&' : '?';
+    return $baseAppUrl . $sep . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
 }
 
 function tgPost(string $token, string $method, array $payload): array {
@@ -687,7 +704,7 @@ function notifyAdminReferral(
     }
 
     $maxReferrals = defined('MAX_REFERRALS_PER_USER') ? MAX_REFERRALS_PER_USER : 2;
-    $maxBonusCap = round($maxReferrals * 5.00, 2); // 10.00 ETB max for first 2 referrals
+    $maxBonusCap = round($maxReferrals * 5.00, 2);
 
     if ($newInvites > $maxReferrals) {
         $bonusLine = "Referral Bonus: +0.00 ETB (Max " . number_format($maxBonusCap, 2) . " ETB reached for first {$maxReferrals} players)";
@@ -1077,15 +1094,16 @@ function broadcastPromoToPlayers(PDO $pdo, string $token, string $targetGroup, s
 
     $playerIds = resolveBonusTargetPlayerIds($pdo, $cleanGroup);
     $msg = buildPromoAnnouncementText($cleanGroup);
-    $playKeyboard = [
-        'inline_keyboard' => [[
-            ['text' => '🎮 Play Bingo', 'web_app' => ['url' => $webAppUrl]],
-        ]],
-    ];
 
     $sentCount = 0;
     foreach ($playerIds as $pid) {
-        if (sendPlayerNotification($pdo, $token, (string)$pid, $msg, $playKeyboard)) {
+        $pidStr = (string)$pid;
+        $playKeyboard = [
+            'inline_keyboard' => [[
+                ['text' => '🎮 Play Bingo', 'web_app' => ['url' => buildWebAppUrl($webAppUrl, $pidStr)]],
+            ]],
+        ];
+        if (sendPlayerNotification($pdo, $token, $pidStr, $msg, $playKeyboard)) {
             $sentCount++;
         }
     }
@@ -1324,10 +1342,11 @@ function applyJoinReferralBonus(
     }
 }
 
-function buildMainMenuKeyboard(string $webAppUrl, bool $isAdmin): array {
+function buildMainMenuKeyboard(string $webAppUrl, bool $isAdmin, string $telegramId = '', string $firstName = ''): array {
+    $launchUrl = buildWebAppUrl($webAppUrl, $telegramId, $firstName);
     $rows = [
         [
-            ['text' => 'Play Bingo', 'web_app' => ['url' => $webAppUrl]],
+            ['text' => 'Play Bingo', 'web_app' => ['url' => $launchUrl]],
             ['text' => 'My Balance'],
         ],
         [
@@ -2311,7 +2330,7 @@ $isAdmin = ($adminId !== '' && (string)$userId === $adminId);
 $reply = null;
 $parseMode = '';
 $inlineMarkup = null;
-$replyMarkup = buildMainMenuKeyboard($webAppUrl, $isAdmin);
+$replyMarkup = buildMainMenuKeyboard($webAppUrl, $isAdmin, (string)$userId, $firstName);
 
 try {
     $pdo = getBingoPdo();
