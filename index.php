@@ -759,6 +759,13 @@
       Pick up to 3 cartelas. 15s countdown starts once held. 1 line wins 80% (20% fee); single winner per round.
     </p>
 
+    <div id="tg-auth-warning" class="card-panel d-none" style="border-color:#ef4444;background:rgba(239,68,68,0.14);font-size:0.78rem;">
+      <strong style="color:#fca5a5;">Telegram Account Not Detected</strong>
+      <div style="color:var(--text-main);margin-top:2px;">
+        Please open <strong>Play Bingo</strong> directly inside your Telegram bot so your approved balance loads properly.
+      </div>
+    </div>
+
     <div class="onboarding-strip">
       <div class="onboarding-step-text">1. Share invite &bull; 2. Deposit ETB &bull; 3. Pick cartela</div>
       <div class="onboarding-btns">
@@ -1074,6 +1081,7 @@
           return id;
         }
       }
+
       const p = new URLSearchParams(window.location.search);
       for (const key of ['telegram_id', 'tg_id', 'user_id', 'id']) {
         if (p.has(key)) {
@@ -1085,16 +1093,13 @@
           }
         }
       }
-      const savedId = sessionStorage.getItem('Smart_bingo_tg_id')
-        || localStorage.getItem('Smart_bingo_saved_tg_id');
-      if (savedId) return savedId;
 
-      let guestId = sessionStorage.getItem('Smart_bingo_guest_id');
-      if (!guestId) {
-        guestId = String(Math.floor(100000000 + Math.random() * 899999999));
-        sessionStorage.setItem('Smart_bingo_guest_id', guestId);
-      }
-      return guestId;
+      // Clean up any old random guest IDs from prior versions
+      sessionStorage.removeItem('Smart_bingo_guest_id');
+
+      return sessionStorage.getItem('Smart_bingo_tg_id')
+        || localStorage.getItem('Smart_bingo_saved_tg_id')
+        || '';
     }
 
     function getReferrerId() {
@@ -1123,23 +1128,6 @@
     let user = extractTelegramUserFromInitData();
     let playerName = resolveDisplayName();
 
-    function applyDetectedIdentity() {
-      user = extractTelegramUserFromInitData();
-      const detectedId = getUserId();
-      if (detectedId && detectedId !== telegramId) {
-        telegramId = detectedId;
-      }
-      playerName = resolveDisplayName();
-      document.getElementById('profile-name').textContent = playerName;
-      document.getElementById('profile-avatar').textContent = (playerName.charAt(0) || 'P').toUpperCase();
-      document.getElementById('profile-id').textContent = telegramId || '--';
-      if (telegramId) {
-        syncBalance();
-      }
-    }
-
-    applyDetectedIdentity();
-
     let balance = 0.00;
     let selectedStake = 10;
     let selectedCartelaNumbers = [];
@@ -1157,6 +1145,34 @@
     let gameHistory = [];
     let soundEnabled = true;
     let audioCtx = null;
+
+    function updateAuthWarningBanner() {
+      const warn = document.getElementById('tg-auth-warning');
+      if (!warn) return;
+      if (!telegramId) {
+        warn.classList.remove('d-none');
+      } else {
+        warn.classList.add('d-none');
+      }
+    }
+
+    function applyDetectedIdentity() {
+      user = extractTelegramUserFromInitData();
+      const detectedId = getUserId();
+      if (detectedId && detectedId !== telegramId) {
+        telegramId = detectedId;
+      }
+      playerName = resolveDisplayName();
+      document.getElementById('profile-name').textContent = playerName;
+      document.getElementById('profile-avatar').textContent = (playerName.charAt(0) || 'P').toUpperCase();
+      document.getElementById('profile-id').textContent = telegramId || 'Not connected';
+      updateAuthWarningBanner();
+      if (telegramId) {
+        syncBalance();
+      }
+    }
+
+    applyDetectedIdentity();
 
     const DEPOSIT_METHODS = {
       telebirr: {
@@ -1176,6 +1192,10 @@
 
     function toggleDepositBox(show) {
       applyDetectedIdentity();
+      if (show && !telegramId) {
+        alert('Please open Play Bingo from the Telegram bot first so your deposit links to your Telegram account.');
+        return;
+      }
       const box = document.getElementById('simple-deposit-box');
       if (!box) return;
       box.classList.toggle('d-none', !show);
@@ -1207,6 +1227,11 @@
 
     function sendDepositForApproval() {
       applyDetectedIdentity();
+      if (!telegramId) {
+        alert('Telegram account not detected. Please open Play Bingo from the Telegram bot.');
+        return;
+      }
+
       const msgEl = document.getElementById('dep-msg');
       const amtEl = document.getElementById('dep-amt');
       const fullMessage = (msgEl.value || '').trim();
@@ -1565,10 +1590,19 @@
     }
 
     function syncBalance() {
-      if (!telegramId) return;
-      fetch(`api.php?action=get_balance&telegram_id=${encodeURIComponent(telegramId)}`)
+      if (!telegramId) {
+        updateAuthWarningBanner();
+        return;
+      }
+      fetch(`api.php?action=get_balance&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
+        cache: 'no-store'
+      })
         .then(r => r.json())
-        .then(d => { if (d.success && d.balance !== undefined) updateBalanceUI(d.balance); })
+        .then(d => {
+          if (d.success && d.balance !== undefined) {
+            updateBalanceUI(d.balance);
+          }
+        })
         .catch(() => {});
     }
 
@@ -1784,7 +1818,9 @@
 
       const tick = () => {
         if (!currentRoomId) return;
-        fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}`)
+        fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+          cache: 'no-store'
+        })
           .then(r => r.json())
           .then(data => {
             if (!data.success || !data.room) return;
@@ -1823,7 +1859,9 @@
       const gameSec = document.getElementById('screen-game');
       if (!gameSec || gameSec.classList.contains('d-none')) return;
 
-      fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}`)
+      fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+        cache: 'no-store'
+      })
         .then(r => r.json())
         .then(data => {
           if (!data.success) return;
@@ -1851,7 +1889,9 @@
       stopRoomPolling();
       roomPollInterval = setInterval(() => {
         if (!currentRoomId) return;
-        fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(room.room_id)}&stake=${encodeURIComponent(selectedStake)}`)
+        fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(room.room_id)}&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+          cache: 'no-store'
+        })
           .then(r => r.json())
           .then(data => {
             if (!data.success || !data.room) {
@@ -1870,6 +1910,10 @@
 
     function joinSelectedTable() {
       applyDetectedIdentity();
+      if (!telegramId) {
+        alert('Telegram account not detected. Please open Play Bingo directly from your Telegram bot so your balance can be verified.');
+        return;
+      }
       if (selectedCartelaNumbers.length === 0) {
         alert('Please select at least 1 cartela before playing.');
         return;
@@ -1895,6 +1939,7 @@
           if (!data.success) {
             const errMsg = data.error || 'Could not join table.';
             if (errMsg.toLowerCase().includes('balance') || errMsg.toLowerCase().includes('insufficient')) {
+              syncBalance();
               alert(errMsg);
               toggleDepositBox(true);
             } else {
@@ -1916,6 +1961,10 @@
 
     function requestWithdrawal() {
       applyDetectedIdentity();
+      if (!telegramId) {
+        alert('Telegram account not detected. Please open Play Bingo from your Telegram bot.');
+        return;
+      }
       const amount = prompt(`Enter amount to withdraw (Available: ${balance.toFixed(2)} ETB):`, '50');
       if (!amount) return;
       const amtNum = parseFloat(amount);
@@ -1948,7 +1997,8 @@
 
     function shareInviteLink() {
       applyDetectedIdentity();
-      const link = `https://t.me/SmartBingoHub_bot?start=ref_${encodeURIComponent(telegramId)}`;
+      const refPart = telegramId ? `?start=ref_${encodeURIComponent(telegramId)}` : '';
+      const link = `https://t.me/SmartBingoHub_bot${refPart}`;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(link).then(() => alert(`Invite link copied!\n\n${link}`)).catch(() => prompt('Copy link:', link));
       } else {
