@@ -442,7 +442,7 @@
 
     .stats-strip-3 {
       display: grid;
-      grid-template-columns: repeat(3, 1fr) auto;
+      grid-template-columns: repeat(3, 1fr) auto auto;
       gap: 6px;
       align-items: center;
       border-top: 1px solid var(--line-border);
@@ -781,7 +781,6 @@
         <button type="button" class="btn-secondary-dark" style="padding:2px 8px;font-size:0.72rem;" onclick="toggleDepositBox(false)">Close</button>
       </div>
 
-      <!-- Step 1: Choose Telebirr or Bank Account -->
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
         <button type="button" id="pick-telebirr" class="btn-gold" style="padding:7px;font-size:0.8rem;" onclick="chooseDepositMethod('telebirr')">
           Telebirr
@@ -791,7 +790,6 @@
         </button>
       </div>
 
-      <!-- Step 2: Shows ONLY the selected method's account number + Copy button -->
       <div id="selected-method-card" style="background:#0b2429;border:1px solid var(--line-border);border-radius:10px;padding:8px 10px;margin-bottom:8px;">
         <div style="font-size:0.72rem;color:var(--text-muted);" id="selected-method-hint">
           Copy Telebirr number, pay (min 10 ETB), then paste SMS below for approval:
@@ -805,7 +803,6 @@
         <div style="font-size:0.7rem;color:var(--text-muted);margin-top:2px;" id="selected-account-holder">LALISA SHAFE</div>
       </div>
 
-      <!-- Step 3: Paste payment message & submit for approval -->
       <input type="number" id="dep-amt" class="form-control form-control-sm mb-2"
              style="background:#0b2429;color:#fff;border-color:var(--line-border);"
              placeholder="Amount in ETB (min 10)" min="10" step="0.01" />
@@ -885,7 +882,7 @@
         </div>
       </div>
       <div class="recent-balls-row" id="wait-recent-balls"></div>
-      <div class="stats-strip-3">
+      <div class="stats-strip-3" style="grid-template-columns: repeat(3, 1fr) auto;">
         <div><strong id="wait-derash">0.00</strong><span class="lbl">ETB prize</span></div>
         <div><strong id="wait-calls">0/75</strong><span class="lbl">called</span></div>
         <div><strong id="wait-game-code">--</strong><span class="lbl">game</span></div>
@@ -935,7 +932,8 @@
         <div><strong id="play-derash">0</strong><span class="lbl">ETB prize</span></div>
         <div><strong id="play-calls">0/75</strong><span class="lbl">called</span></div>
         <div><strong id="play-cartelas-count">1</strong><span class="lbl">cartelas</span></div>
-        <button id="sound-toggle" class="btn-secondary-dark" style="width:28px;height:28px;border-radius:50%;font-size:0.74rem;padding:0;" onclick="toggleSound()">🔊</button>
+        <button type="button" id="voice-test-btn" class="btn-secondary-dark" style="padding:4px 7px;font-size:0.66rem;border-radius:8px;" onclick="testVoiceNow()" title="Test voice callout">Voice</button>
+        <button type="button" id="sound-toggle" class="btn-secondary-dark" style="width:28px;height:28px;border-radius:50%;font-size:0.74rem;padding:0;" onclick="toggleSound()">🔊</button>
       </div>
     </div>
 
@@ -1094,7 +1092,6 @@
         }
       }
 
-      // Clean up any old random guest IDs from prior versions
       sessionStorage.removeItem('Smart_bingo_guest_id');
 
       return sessionStorage.getItem('Smart_bingo_tg_id')
@@ -1290,6 +1287,17 @@
       if (n <= 45) return 'N';
       if (n <= 60) return 'G';
       return 'O';
+    }
+
+    function getSpokenBallPhrase(letter, number) {
+      const letterMap = {
+        B: 'Bee',
+        I: 'Eye',
+        N: 'En',
+        G: 'Gee',
+        O: 'Oh'
+      };
+      return `${letterMap[letter] || letter}, ${number}`;
     }
 
     function generateDeterministicCard(cartelaNumber) {
@@ -1510,6 +1518,9 @@
       if (audioCtx.state === 'suspended') {
         audioCtx.resume().catch(() => {});
       }
+      if ('speechSynthesis' in window && typeof window.speechSynthesis.getVoices === 'function') {
+        try { window.speechSynthesis.getVoices(); } catch (_) {}
+      }
     }
 
     function toggleSound() {
@@ -1546,38 +1557,123 @@
       playTone(letterPitch * 1.25, 'sine', 0.18, 0.12);
     }
 
-    function announceBall(letter, number) {
-      if (!soundEnabled) return;
-      const phrase = `${letter} ${number}`;
+    function speakWithBrowserTTS(letter, number, onFailToTone = true) {
+      const phrase = getSpokenBallPhrase(letter, number);
 
       if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-        playCalledNumberFallbackTone(letter, number);
-        return;
+        if (onFailToTone) playCalledNumberFallbackTone(letter, number);
+        return false;
       }
 
       try {
         window.speechSynthesis.cancel();
         const ut = new SpeechSynthesisUtterance(phrase);
-        ut.rate = 0.96;
+        ut.lang = 'en-US';
+        ut.rate = 0.94;
         ut.pitch = 1.05;
         ut.volume = 1.0;
+
+        const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+        const preferredVoice = voices.find(v => /en/i.test(v.lang)) || null;
+        if (preferredVoice) ut.voice = preferredVoice;
 
         let spoke = false;
         ut.onstart = () => { spoke = true; };
         ut.onerror = () => {
-          if (!spoke) playCalledNumberFallbackTone(letter, number);
+          if (!spoke && onFailToTone) playCalledNumberFallbackTone(letter, number);
         };
 
         window.speechSynthesis.speak(ut);
 
         setTimeout(() => {
           if (!soundEnabled) return;
-          if (!spoke && !window.speechSynthesis.speaking) {
+          if (!spoke && !window.speechSynthesis.speaking && onFailToTone) {
             playCalledNumberFallbackTone(letter, number);
           }
-        }, 450);
+        }, 500);
+        return true;
       } catch (_) {
-        playCalledNumberFallbackTone(letter, number);
+        if (onFailToTone) playCalledNumberFallbackTone(letter, number);
+        return false;
+      }
+    }
+
+    function playAudioPairOrCombined(letter, number) {
+      return new Promise((resolve) => {
+        const combined = new Audio(`sounds/${letter}-${number}.mp3`);
+        combined.volume = 1.0;
+        combined.play().then(() => {
+          combined.onended = () => resolve(true);
+          combined.onerror = () => resolve(false);
+        }).catch(() => {
+          const letterAudio = new Audio(`sounds/${letter}.mp3`);
+          const numAudio = new Audio(`sounds/${number}.mp3`);
+          letterAudio.volume = 1.0;
+          numAudio.volume = 1.0;
+          letterAudio.play().then(() => {
+            letterAudio.onended = () => {
+              numAudio.play().then(() => {
+                numAudio.onended = () => resolve(true);
+              }).catch(() => resolve(false));
+            };
+          }).catch(() => resolve(false));
+        });
+      });
+    }
+
+    function announceBall(letter, number) {
+      if (!soundEnabled || number === null || number === undefined) return;
+      initAudio();
+      playAudioPairOrCombined(letter, number).then((playedFile) => {
+        if (!playedFile && soundEnabled) {
+          speakWithBrowserTTS(letter, number, true);
+        }
+      });
+    }
+
+    function testVoiceNow() {
+      initAudio();
+      const sampleLetter = 'B';
+      const sampleNum = 14;
+      const phrase = getSpokenBallPhrase(sampleLetter, sampleNum);
+
+      if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+        playCalledNumberFallbackTone(sampleLetter, sampleNum);
+        alert('Speech synthesis is not supported in this browser/WebView. Playing fallback tone.');
+        return;
+      }
+
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      let started = false;
+
+      try {
+        window.speechSynthesis.cancel();
+        const ut = new SpeechSynthesisUtterance(phrase);
+        ut.lang = 'en-US';
+        ut.rate = 0.94;
+        ut.pitch = 1.05;
+        ut.volume = 1.0;
+
+        const preferredVoice = voices.find(v => /en/i.test(v.lang)) || null;
+        if (preferredVoice) ut.voice = preferredVoice;
+
+        ut.onstart = () => { started = true; };
+        ut.onerror = (e) => {
+          if (!started && soundEnabled) playCalledNumberFallbackTone(sampleLetter, sampleNum);
+          alert(`Voice error (${e.error || 'unknown'}). Voices available: ${voices.length}`);
+        };
+
+        window.speechSynthesis.speak(ut);
+
+        setTimeout(() => {
+          if (!started) {
+            if (soundEnabled) playCalledNumberFallbackTone(sampleLetter, sampleNum);
+            alert(`Device TTS did not start speaking (Voices found: ${voices.length}). That is why it plays the pip tone on this device.`);
+          }
+        }, 650);
+      } catch (err) {
+        if (soundEnabled) playCalledNumberFallbackTone(sampleLetter, sampleNum);
+        alert('Could not run voice test: ' + err.message);
       }
     }
 
