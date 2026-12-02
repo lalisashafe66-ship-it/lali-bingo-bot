@@ -381,27 +381,33 @@
     }
 
     .playroom-top-meta {
-      display: flex;
-      align-items: stretch;
-      justify-content: space-between;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr) auto;
       gap: 5px;
       margin-top: 6px;
+      margin-bottom: 6px;
+      align-items: stretch;
+    }
+
+    .playroom-meta-row-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 5px;
       margin-bottom: 6px;
     }
 
     .playroom-meta-chip {
-      flex: 1;
       background: var(--bg-card);
       border: 1px solid var(--line-border);
       border-radius: 10px;
-      padding: 4px 5px;
+      padding: 4px 6px;
       text-align: center;
       min-width: 0;
     }
 
     .playroom-meta-chip .m-lbl {
       display: block;
-      font-size: 0.58rem;
+      font-size: 0.6rem;
       color: var(--text-muted);
       font-weight: 700;
       line-height: 1.1;
@@ -409,10 +415,10 @@
 
     .playroom-meta-chip .m-val {
       display: block;
-      font-size: 0.78rem;
+      font-size: 0.82rem;
       font-weight: 900;
       color: #fff;
-      line-height: 1.2;
+      line-height: 1.25;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -432,11 +438,10 @@
       color: #ffffff;
       border: none;
       border-radius: 10px;
-      padding: 0 11px;
-      font-size: 0.74rem;
+      padding: 0 12px;
+      font-size: 0.76rem;
       font-weight: 900;
       cursor: pointer;
-      flex-shrink: 0;
     }
 
     .playroom-exit-btn:hover {
@@ -1014,6 +1019,9 @@
         <span class="m-lbl">Bonus</span>
         <span class="m-val" id="play-top-bonus">0</span>
       </div>
+      <button type="button" class="playroom-exit-btn" onclick="leaveToSetup()">Exit</button>
+    </div>
+    <div class="playroom-meta-row-2">
       <div class="playroom-meta-chip">
         <span class="m-lbl">Players</span>
         <span class="m-val" id="play-top-players">1</span>
@@ -1022,7 +1030,6 @@
         <span class="m-lbl">Calls</span>
         <span class="m-val" id="play-top-calls">0</span>
       </div>
-      <button type="button" class="playroom-exit-btn" onclick="leaveToSetup()">Exit</button>
     </div>
 
     <div class="caller-card" style="margin-top:0;">
