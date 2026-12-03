@@ -72,6 +72,23 @@
       box-shadow: 0 0 10px rgba(245, 183, 0, 0.65);
     }
 
+    .top-right-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .refresh-mini-btn {
+      background: var(--bg-card-soft);
+      color: var(--text-main);
+      border: 1px solid var(--line-border);
+      border-radius: 8px;
+      padding: 3px 7px;
+      font-size: 0.7rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
     .balance-box {
       text-align: right;
       cursor: pointer;
@@ -363,6 +380,74 @@
       margin-top: 8px;
     }
 
+    .playroom-top-meta {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr) auto;
+      gap: 5px;
+      margin-top: 6px;
+      margin-bottom: 6px;
+      align-items: stretch;
+    }
+
+    .playroom-meta-row-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 5px;
+      margin-bottom: 6px;
+    }
+
+    .playroom-meta-chip {
+      background: var(--bg-card);
+      border: 1px solid var(--line-border);
+      border-radius: 10px;
+      padding: 4px 6px;
+      text-align: center;
+      min-width: 0;
+    }
+
+    .playroom-meta-chip .m-lbl {
+      display: block;
+      font-size: 0.6rem;
+      color: var(--text-muted);
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    .playroom-meta-chip .m-val {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 900;
+      color: #fff;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .playroom-meta-chip.bonus-chip {
+      border-color: rgba(245, 183, 0, 0.55);
+      background: rgba(245, 183, 0, 0.14);
+    }
+
+    .playroom-meta-chip.bonus-chip .m-val {
+      color: var(--accent-gold);
+    }
+
+    .playroom-exit-btn {
+      background: #dc2626;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 0 12px;
+      font-size: 0.76rem;
+      font-weight: 900;
+      cursor: pointer;
+    }
+
+    .playroom-exit-btn:hover {
+      background: #ef4444;
+    }
+
     .caller-card {
       background: var(--bg-card);
       border: 1px solid var(--line-border);
@@ -442,7 +527,7 @@
 
     .stats-strip-3 {
       display: grid;
-      grid-template-columns: repeat(3, 1fr) auto;
+      grid-template-columns: repeat(3, 1fr) auto auto;
       gap: 6px;
       align-items: center;
       border-top: 1px solid var(--line-border);
@@ -745,9 +830,12 @@
       <span class="brand-diamond"></span>
       <span>Smart Bingo</span>
     </div>
-    <div class="balance-box" onclick="switchTab('wallet')">
-      <span class="balance-label">Balance</span>
-      <button type="button" class="balance-pill" id="balance-display">0.00 ETB</button>
+    <div class="top-right-group">
+      <button type="button" class="refresh-mini-btn" id="refresh-bal-btn" onclick="manualRefreshAccount()">Refresh</button>
+      <div class="balance-box" onclick="switchTab('wallet')">
+        <span class="balance-label">Balance</span>
+        <button type="button" class="balance-pill" id="balance-display">0.00 ETB</button>
+      </div>
     </div>
   </header>
   <div class="top-stripe"></div>
@@ -781,7 +869,6 @@
         <button type="button" class="btn-secondary-dark" style="padding:2px 8px;font-size:0.72rem;" onclick="toggleDepositBox(false)">Close</button>
       </div>
 
-      <!-- Step 1: Choose Telebirr or Bank Account -->
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
         <button type="button" id="pick-telebirr" class="btn-gold" style="padding:7px;font-size:0.8rem;" onclick="chooseDepositMethod('telebirr')">
           Telebirr
@@ -791,7 +878,6 @@
         </button>
       </div>
 
-      <!-- Step 2: Shows ONLY the selected method's account number + Copy button -->
       <div id="selected-method-card" style="background:#0b2429;border:1px solid var(--line-border);border-radius:10px;padding:8px 10px;margin-bottom:8px;">
         <div style="font-size:0.72rem;color:var(--text-muted);" id="selected-method-hint">
           Copy Telebirr number, pay (min 10 ETB), then paste SMS below for approval:
@@ -805,7 +891,6 @@
         <div style="font-size:0.7rem;color:var(--text-muted);margin-top:2px;" id="selected-account-holder">LALISA SHAFE</div>
       </div>
 
-      <!-- Step 3: Paste payment message & submit for approval -->
       <input type="number" id="dep-amt" class="form-control form-control-sm mb-2"
              style="background:#0b2429;color:#fff;border-color:var(--line-border);"
              placeholder="Amount in ETB (min 10)" min="10" step="0.01" />
@@ -885,7 +970,7 @@
         </div>
       </div>
       <div class="recent-balls-row" id="wait-recent-balls"></div>
-      <div class="stats-strip-3">
+      <div class="stats-strip-3" style="grid-template-columns: repeat(3, 1fr) auto;">
         <div><strong id="wait-derash">0.00</strong><span class="lbl">ETB prize</span></div>
         <div><strong id="wait-calls">0/75</strong><span class="lbl">called</span></div>
         <div><strong id="wait-game-code">--</strong><span class="lbl">game</span></div>
@@ -921,7 +1006,33 @@
 
   <!-- SCREEN 4: ACTIVE PLAYROOM -->
   <section id="screen-playroom" class="container d-none" style="padding-left:10px;padding-right:10px;">
-    <div class="caller-card" style="margin-top:6px;">
+    <div class="playroom-top-meta">
+      <div class="playroom-meta-chip">
+        <span class="m-lbl">Game</span>
+        <span class="m-val" id="play-top-game">--</span>
+      </div>
+      <div class="playroom-meta-chip">
+        <span class="m-lbl">Derash</span>
+        <span class="m-val" id="play-top-derash">0.00</span>
+      </div>
+      <div class="playroom-meta-chip bonus-chip" id="play-top-bonus-chip">
+        <span class="m-lbl">Bonus</span>
+        <span class="m-val" id="play-top-bonus">0</span>
+      </div>
+      <button type="button" class="playroom-exit-btn" onclick="leaveToSetup()">Exit</button>
+    </div>
+    <div class="playroom-meta-row-2">
+      <div class="playroom-meta-chip">
+        <span class="m-lbl">Players</span>
+        <span class="m-val" id="play-top-players">1</span>
+      </div>
+      <div class="playroom-meta-chip">
+        <span class="m-lbl">Calls</span>
+        <span class="m-val" id="play-top-calls">0</span>
+      </div>
+    </div>
+
+    <div class="caller-card" style="margin-top:0;">
       <div class="featured-ball-ring">
         <div class="featured-ball-core">
           <span class="featured-ball-letter" id="play-featured-letter">--</span>
@@ -935,7 +1046,8 @@
         <div><strong id="play-derash">0</strong><span class="lbl">ETB prize</span></div>
         <div><strong id="play-calls">0/75</strong><span class="lbl">called</span></div>
         <div><strong id="play-cartelas-count">1</strong><span class="lbl">cartelas</span></div>
-        <button id="sound-toggle" class="btn-secondary-dark" style="width:28px;height:28px;border-radius:50%;font-size:0.74rem;padding:0;" onclick="toggleSound()">🔊</button>
+        <button type="button" id="voice-test-btn" class="btn-secondary-dark" style="padding:4px 7px;font-size:0.66rem;border-radius:8px;" onclick="testVoiceNow()" title="Test voice callout">Voice</button>
+        <button type="button" id="sound-toggle" class="btn-secondary-dark" style="width:28px;height:28px;border-radius:50%;font-size:0.74rem;padding:0;" onclick="toggleSound()">🔊</button>
       </div>
     </div>
 
@@ -1094,7 +1206,6 @@
         }
       }
 
-      // Clean up any old random guest IDs from prior versions
       sessionStorage.removeItem('Smart_bingo_guest_id');
 
       return sessionStorage.getItem('Smart_bingo_tg_id')
@@ -1123,6 +1234,70 @@
       return sessionStorage.getItem('Smart_bingo_player_name') || 'Player';
     }
 
+    function resolveAdminBonusPermit(roomObj = null) {
+      const p = new URLSearchParams(window.location.search);
+      const qPermit = (p.get('bonus_permitted') || p.get('bonus_allowed') || '').toLowerCase();
+      const qBonusAmt = parseFloat(p.get('bonus') || p.get('bonus_amount') || '');
+
+      let permitted = false;
+      let amount = 0;
+
+      if (['1', 'true', 'yes', 'on'].includes(qPermit)) {
+        permitted = true;
+      }
+      if (!isNaN(qBonusAmt) && qBonusAmt > 0) {
+        permitted = true;
+        amount = qBonusAmt;
+      }
+
+      if (roomObj && typeof roomObj === 'object') {
+        if (roomObj.bonus_permitted !== undefined || roomObj.bonus_allowed !== undefined) {
+          permitted = Boolean(roomObj.bonus_permitted ?? roomObj.bonus_allowed);
+        }
+        const rBonus = parseFloat(roomObj.bonus_amount ?? roomObj.bonus ?? 0);
+        if (!isNaN(rBonus) && rBonus > 0) {
+          amount = rBonus;
+          if (roomObj.bonus_permitted === undefined && roomObj.bonus_allowed === undefined) {
+            permitted = true;
+          }
+        }
+      }
+
+      return { permitted, amount };
+    }
+
+    function updatePlayroomTopBar(room) {
+      const gameCode = (room && room.game_code) ? String(room.game_code) : (currentGameCode || '--');
+      const derashVal = Number((room && room.derash !== undefined) ? room.derash : currentDerash).toFixed(2);
+      const playersCount = Math.max(1, Number((room && room.players_count) || 1));
+      const arr = (room && Array.isArray(room.called_numbers)) ? room.called_numbers : calledNumbers;
+      const callsCount = Array.isArray(arr) ? arr.length : 0;
+
+      const gameEl = document.getElementById('play-top-game');
+      const derashEl = document.getElementById('play-top-derash');
+      const playersEl = document.getElementById('play-top-players');
+      const callsEl = document.getElementById('play-top-calls');
+      const bonusChip = document.getElementById('play-top-bonus-chip');
+      const bonusValEl = document.getElementById('play-top-bonus');
+
+      if (gameEl) gameEl.textContent = gameCode;
+      if (derashEl) derashEl.textContent = derashVal;
+      if (playersEl) playersEl.textContent = String(playersCount);
+      if (callsEl) callsEl.textContent = String(callsCount);
+
+      if (bonusChip && bonusValEl) {
+        const permitInfo = resolveAdminBonusPermit(room);
+        bonusChip.classList.remove('d-none');
+        if (permitInfo.permitted) {
+          bonusValEl.textContent = permitInfo.amount > 0
+            ? (Number.isInteger(permitInfo.amount) ? String(permitInfo.amount) : permitInfo.amount.toFixed(2))
+            : 'ON';
+        } else {
+          bonusValEl.textContent = '0';
+        }
+      }
+    }
+
     let telegramId = getUserId();
     const referrerId = getReferrerId();
     let user = extractTelegramUserFromInitData();
@@ -1145,6 +1320,7 @@
     let gameHistory = [];
     let soundEnabled = true;
     let audioCtx = null;
+    let isJoiningRoom = false;
 
     function updateAuthWarningBanner() {
       const warn = document.getElementById('tg-auth-warning');
@@ -1156,23 +1332,62 @@
       }
     }
 
-    function applyDetectedIdentity() {
+    async function refreshPlayerState() {
+      if (tg) {
+        try { tg.ready(); } catch (_) {}
+        try { tg.expand(); } catch (_) {}
+      }
+
       user = extractTelegramUserFromInitData();
       const detectedId = getUserId();
-      if (detectedId && detectedId !== telegramId) {
+      if (detectedId) {
         telegramId = detectedId;
       }
       playerName = resolveDisplayName();
-      document.getElementById('profile-name').textContent = playerName;
-      document.getElementById('profile-avatar').textContent = (playerName.charAt(0) || 'P').toUpperCase();
-      document.getElementById('profile-id').textContent = telegramId || 'Not connected';
+
+      const nameEl = document.getElementById('profile-name');
+      const avatarEl = document.getElementById('profile-avatar');
+      const idEl = document.getElementById('profile-id');
+      if (nameEl) nameEl.textContent = playerName;
+      if (avatarEl) avatarEl.textContent = (playerName.charAt(0) || 'P').toUpperCase();
+      if (idEl) idEl.textContent = telegramId || 'Not connected';
+
       updateAuthWarningBanner();
-      if (telegramId) {
-        syncBalance();
+
+      if (!telegramId) {
+        return false;
       }
+
+      try {
+        const res = await fetch(`api.php?action=get_balance&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
+          cache: 'no-store'
+        });
+        const d = await res.json();
+        if (d && d.success && d.balance !== undefined) {
+          updateBalanceUI(d.balance);
+          return true;
+        }
+      } catch (_) {}
+      return false;
     }
 
-    applyDetectedIdentity();
+    function applyDetectedIdentity() {
+      refreshPlayerState();
+    }
+
+    async function manualRefreshAccount() {
+      const btn = document.getElementById('refresh-bal-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '...';
+      }
+      await refreshPlayerState();
+      await pollSetupRoomStatus();
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Refresh';
+      }
+    }
 
     const DEPOSIT_METHODS = {
       telebirr: {
@@ -1276,7 +1491,7 @@
           msgEl.value = '';
           amtEl.value = '';
           toggleDepositBox(false);
-          syncBalance();
+          refreshPlayerState();
         } else {
           alert(data.error || 'Could not submit deposit.');
         }
@@ -1290,6 +1505,17 @@
       if (n <= 45) return 'N';
       if (n <= 60) return 'G';
       return 'O';
+    }
+
+    function getSpokenBallPhrase(letter, number) {
+      const letterMap = {
+        B: 'Bee',
+        I: 'Eye',
+        N: 'En',
+        G: 'Gee',
+        O: 'Oh'
+      };
+      return `${letterMap[letter] || letter}, ${number}`;
     }
 
     function generateDeterministicCard(cartelaNumber) {
@@ -1440,6 +1666,7 @@
       takenCartelas = [];
       document.getElementById('active-stake-label').textContent = stake;
       updatePlayButtonLabel();
+      refreshPlayerState();
       pollSetupRoomStatus();
     }
 
@@ -1488,7 +1715,7 @@
       showOnlyScreen(tab);
       if (tab === 'game') { buildCartelaPickerGrid(); pollSetupRoomStatus(); }
       else if (tab === 'history') { renderHistory(); }
-      syncBalance();
+      refreshPlayerState();
     }
 
     function renderHistory() {
@@ -1509,6 +1736,9 @@
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === 'suspended') {
         audioCtx.resume().catch(() => {});
+      }
+      if ('speechSynthesis' in window && typeof window.speechSynthesis.getVoices === 'function') {
+        try { window.speechSynthesis.getVoices(); } catch (_) {}
       }
     }
 
@@ -1546,38 +1776,123 @@
       playTone(letterPitch * 1.25, 'sine', 0.18, 0.12);
     }
 
-    function announceBall(letter, number) {
-      if (!soundEnabled) return;
-      const phrase = `${letter} ${number}`;
+    function speakWithBrowserTTS(letter, number, onFailToTone = true) {
+      const phrase = getSpokenBallPhrase(letter, number);
 
       if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-        playCalledNumberFallbackTone(letter, number);
-        return;
+        if (onFailToTone) playCalledNumberFallbackTone(letter, number);
+        return false;
       }
 
       try {
         window.speechSynthesis.cancel();
         const ut = new SpeechSynthesisUtterance(phrase);
-        ut.rate = 0.96;
+        ut.lang = 'en-US';
+        ut.rate = 0.94;
         ut.pitch = 1.05;
         ut.volume = 1.0;
+
+        const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+        const preferredVoice = voices.find(v => /en/i.test(v.lang)) || null;
+        if (preferredVoice) ut.voice = preferredVoice;
 
         let spoke = false;
         ut.onstart = () => { spoke = true; };
         ut.onerror = () => {
-          if (!spoke) playCalledNumberFallbackTone(letter, number);
+          if (!spoke && onFailToTone) playCalledNumberFallbackTone(letter, number);
         };
 
         window.speechSynthesis.speak(ut);
 
         setTimeout(() => {
           if (!soundEnabled) return;
-          if (!spoke && !window.speechSynthesis.speaking) {
+          if (!spoke && !window.speechSynthesis.speaking && onFailToTone) {
             playCalledNumberFallbackTone(letter, number);
           }
-        }, 450);
+        }, 500);
+        return true;
       } catch (_) {
-        playCalledNumberFallbackTone(letter, number);
+        if (onFailToTone) playCalledNumberFallbackTone(letter, number);
+        return false;
+      }
+    }
+
+    function playAudioPairOrCombined(letter, number) {
+      return new Promise((resolve) => {
+        const combined = new Audio(`sounds/${letter}-${number}.mp3`);
+        combined.volume = 1.0;
+        combined.play().then(() => {
+          combined.onended = () => resolve(true);
+          combined.onerror = () => resolve(false);
+        }).catch(() => {
+          const letterAudio = new Audio(`sounds/${letter}.mp3`);
+          const numAudio = new Audio(`sounds/${number}.mp3`);
+          letterAudio.volume = 1.0;
+          numAudio.volume = 1.0;
+          letterAudio.play().then(() => {
+            letterAudio.onended = () => {
+              numAudio.play().then(() => {
+                numAudio.onended = () => resolve(true);
+              }).catch(() => resolve(false));
+            };
+          }).catch(() => resolve(false));
+        });
+      });
+    }
+
+    function announceBall(letter, number) {
+      if (!soundEnabled || number === null || number === undefined) return;
+      initAudio();
+      playAudioPairOrCombined(letter, number).then((playedFile) => {
+        if (!playedFile && soundEnabled) {
+          speakWithBrowserTTS(letter, number, true);
+        }
+      });
+    }
+
+    function testVoiceNow() {
+      initAudio();
+      const sampleLetter = 'B';
+      const sampleNum = 14;
+      const phrase = getSpokenBallPhrase(sampleLetter, sampleNum);
+
+      if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+        playCalledNumberFallbackTone(sampleLetter, sampleNum);
+        alert('Speech synthesis is not supported in this browser/WebView. Playing fallback tone.');
+        return;
+      }
+
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      let started = false;
+
+      try {
+        window.speechSynthesis.cancel();
+        const ut = new SpeechSynthesisUtterance(phrase);
+        ut.lang = 'en-US';
+        ut.rate = 0.94;
+        ut.pitch = 1.05;
+        ut.volume = 1.0;
+
+        const preferredVoice = voices.find(v => /en/i.test(v.lang)) || null;
+        if (preferredVoice) ut.voice = preferredVoice;
+
+        ut.onstart = () => { started = true; };
+        ut.onerror = (e) => {
+          if (!started && soundEnabled) playCalledNumberFallbackTone(sampleLetter, sampleNum);
+          alert(`Voice error (${e.error || 'unknown'}). Voices available: ${voices.length}`);
+        };
+
+        window.speechSynthesis.speak(ut);
+
+        setTimeout(() => {
+          if (!started) {
+            if (soundEnabled) playCalledNumberFallbackTone(sampleLetter, sampleNum);
+            alert(`Device TTS did not start speaking (Voices found: ${voices.length}). That is why it plays the pip tone on this device.`);
+          }
+        }, 650);
+      } catch (err) {
+        if (soundEnabled) playCalledNumberFallbackTone(sampleLetter, sampleNum);
+        alert('Could not run voice test: ' + err.message);
       }
     }
 
@@ -1590,20 +1905,7 @@
     }
 
     function syncBalance() {
-      if (!telegramId) {
-        updateAuthWarningBanner();
-        return;
-      }
-      fetch(`api.php?action=get_balance&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
-        cache: 'no-store'
-      })
-        .then(r => r.json())
-        .then(d => {
-          if (d.success && d.balance !== undefined) {
-            updateBalanceUI(d.balance);
-          }
-        })
-        .catch(() => {});
+      refreshPlayerState();
     }
 
     function renderHorizontalMasterBoard(containerId, calledSet, latestNum) {
@@ -1693,7 +1995,7 @@
       winnerModalShownForRoom = key;
       stopRoomPolling();
       currentRoomId = null;
-      syncBalance();
+      refreshPlayerState();
       if ('speechSynthesis' in window) {
         try { window.speechSynthesis.cancel(); } catch (_) {}
       }
@@ -1784,6 +2086,8 @@
       const arr = Array.isArray(room.called_numbers) ? room.called_numbers : [];
       const latest = arr.length > 0 ? arr[arr.length - 1] : null;
 
+      updatePlayroomTopBar(room);
+
       document.getElementById('play-game-code').textContent = currentGameCode;
       document.getElementById('play-derash').textContent = currentDerash.toFixed(0);
       document.getElementById('play-calls').textContent = `${arr.length}/75`;
@@ -1855,11 +2159,11 @@
     }
 
     function pollSetupRoomStatus() {
-      if (currentRoomId) return;
+      if (currentRoomId) return Promise.resolve();
       const gameSec = document.getElementById('screen-game');
-      if (!gameSec || gameSec.classList.contains('d-none')) return;
+      if (!gameSec || gameSec.classList.contains('d-none')) return Promise.resolve();
 
-      fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+      return fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
         cache: 'no-store'
       })
         .then(r => r.json())
@@ -1908,59 +2212,83 @@
       }, 1500);
     }
 
-    function joinSelectedTable() {
-      applyDetectedIdentity();
-      if (!telegramId) {
-        alert('Telegram account not detected. Please open Play Bingo directly from your Telegram bot so your balance can be verified.');
-        return;
+    async function joinSelectedTable() {
+      if (isJoiningRoom) return;
+      isJoiningRoom = true;
+
+      const playBtn = document.getElementById('play-btn');
+      const prevBtnText = playBtn ? playBtn.textContent : 'Play Bingo';
+      if (playBtn) {
+        playBtn.disabled = true;
+        playBtn.textContent = 'Refreshing...';
       }
-      if (selectedCartelaNumbers.length === 0) {
-        alert('Please select at least 1 cartela before playing.');
-        return;
+
+      try {
+        await refreshPlayerState();
+
+        if (!telegramId) {
+          alert('Telegram account not detected. Please open Play Bingo directly from your Telegram bot so your balance can be verified.');
+          return;
+        }
+        if (selectedCartelaNumbers.length === 0) {
+          alert('Please select at least 1 cartela before playing.');
+          return;
+        }
+
+        if (playBtn) {
+          playBtn.textContent = 'Joining...';
+        }
+
+        const tgUsername = (user && user.username) ? user.username : '';
+        const formData = new FormData();
+        formData.append('action', 'join_room');
+        formData.append('telegram_id', telegramId);
+        formData.append('first_name', playerName);
+        formData.append('username', tgUsername);
+        formData.append('stake', selectedStake);
+        formData.append('cartela_numbers', selectedCartelaNumbers.join(','));
+        if (referrerId) formData.append('referrer_id', referrerId);
+
+        const r = await fetch('api.php', { method: 'POST', body: formData });
+        const data = await r.json();
+
+        if (data.already_started && data.room) {
+          startWaitForActiveGame(data.room, data.error || 'Please wait until this game ends; you will start in the next round.');
+          return;
+        }
+        if (!data.success) {
+          const errMsg = data.error || 'Could not join table.';
+          if (errMsg.toLowerCase().includes('balance') || errMsg.toLowerCase().includes('insufficient')) {
+            await refreshPlayerState();
+            alert(errMsg);
+            toggleDepositBox(true);
+          } else {
+            alert(errMsg);
+          }
+          pollSetupRoomStatus();
+          return;
+        }
+
+        lastJoinedCartelas = [...selectedCartelaNumbers];
+        if (data.new_balance !== undefined) updateBalanceUI(data.new_balance);
+        initActivePlayCartelas(selectedCartelaNumbers);
+        lastAnnouncedNumber = null;
+        winnerModalShownForRoom = null;
+        startRoomPolling(data.room_id);
+      } catch (_) {
+        alert('Network error while joining table.');
+      } finally {
+        isJoiningRoom = false;
+        if (playBtn) {
+          playBtn.disabled = false;
+          playBtn.textContent = prevBtnText;
+          updatePlayButtonLabel();
+        }
       }
-
-      const tgUsername = (user && user.username) ? user.username : '';
-      const formData = new FormData();
-      formData.append('action', 'join_room');
-      formData.append('telegram_id', telegramId);
-      formData.append('first_name', playerName);
-      formData.append('username', tgUsername);
-      formData.append('stake', selectedStake);
-      formData.append('cartela_numbers', selectedCartelaNumbers.join(','));
-      if (referrerId) formData.append('referrer_id', referrerId);
-
-      fetch('api.php', { method: 'POST', body: formData })
-        .then(r => r.json())
-        .then(data => {
-          if (data.already_started && data.room) {
-            startWaitForActiveGame(data.room, data.error || 'Please wait until this game ends; you will start in the next round.');
-            return;
-          }
-          if (!data.success) {
-            const errMsg = data.error || 'Could not join table.';
-            if (errMsg.toLowerCase().includes('balance') || errMsg.toLowerCase().includes('insufficient')) {
-              syncBalance();
-              alert(errMsg);
-              toggleDepositBox(true);
-            } else {
-              alert(errMsg);
-            }
-            pollSetupRoomStatus();
-            return;
-          }
-
-          lastJoinedCartelas = [...selectedCartelaNumbers];
-          if (data.new_balance !== undefined) updateBalanceUI(data.new_balance);
-          initActivePlayCartelas(selectedCartelaNumbers);
-          lastAnnouncedNumber = null;
-          winnerModalShownForRoom = null;
-          startRoomPolling(data.room_id);
-        })
-        .catch(() => alert('Network error while joining table.'));
     }
 
-    function requestWithdrawal() {
-      applyDetectedIdentity();
+    async function requestWithdrawal() {
+      await refreshPlayerState();
       if (!telegramId) {
         alert('Telegram account not detected. Please open Play Bingo from your Telegram bot.');
         return;
@@ -2006,16 +2334,15 @@
       }
     }
 
-    setTimeout(applyDetectedIdentity, 350);
-    setTimeout(applyDetectedIdentity, 1000);
-    setInterval(syncBalance, 5000);
+    setTimeout(refreshPlayerState, 350);
+    setTimeout(refreshPlayerState, 1000);
+    setInterval(refreshPlayerState, 5000);
     window.addEventListener('focus', () => {
-      applyDetectedIdentity();
-      syncBalance();
+      refreshPlayerState();
     });
 
     buildCartelaPickerGrid();
-    syncBalance();
+    refreshPlayerState();
     pollSetupRoomStatus();
   </script>
 </body>
