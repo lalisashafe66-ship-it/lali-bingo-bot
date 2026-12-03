@@ -888,7 +888,7 @@
             Copy
           </button>
         </div>
-        <div style="font-size:0.7rem;color:var(--text-muted);margin-top:2px;" id="selected-account-holder">LALISA </div>
+        <div style="font-size:0.7rem;color:var(--text-muted);margin-top:2px;" id="selected-account-holder">LALISA SHAFE</div>
       </div>
 
       <input type="number" id="dep-amt" class="form-control form-control-sm mb-2"
@@ -1388,8 +1388,6 @@
         btn.textContent = 'Refresh';
       }
     }
-
-    refreshPlayerState();
 
     const DEPOSIT_METHODS = {
       telebirr: {
