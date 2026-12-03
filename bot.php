@@ -20,7 +20,7 @@ if (!is_array($update)) {
 }
 
 $token = trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: getenv('BOT_TOKEN') ?: ''));
-$adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '730967613'));
+$adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '710967613'));
 $webAppUrl = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/') . '/index.php';
 $referralBonusEtb = round((float)(getenv('REFERRAL_BONUS_ETB') ?: '5.00'), 2);
 const MAX_REFERRALS_PER_USER = 2; // Give referral bonus for first 2 invited players only
@@ -35,6 +35,23 @@ if ($token === '') {
 
 function nowTimestampText(): string {
     return gmdate('Y-m-d H:i:s');
+}
+
+function buildWebAppUrl(string $baseAppUrl, string $telegramId = '', string $firstName = ''): string {
+    $cleanId = preg_replace('/\D+/', '', $telegramId) ?? '';
+    $cleanName = trim($firstName);
+    $query = [];
+    if ($cleanId !== '') {
+        $query['tg_id'] = $cleanId;
+    }
+    if ($cleanName !== '') {
+        $query['first_name'] = $cleanName;
+    }
+    if (!$query) {
+        return $baseAppUrl;
+    }
+    $sep = str_contains($baseAppUrl, '?') ? '&' : '?';
+    return $baseAppUrl . $sep . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
 }
 
 function tgPost(string $token, string $method, array $payload): array {
@@ -510,6 +527,113 @@ function buildRecentInvitesText(PDO $pdo, int $limit = 10): string {
     return implode("\n", $lines);
 }
 
+function buildRecentDepositsText(PDO $pdo, int $limit = 10): string {
+    $limit = max(1, min(25, $limit));
+    $rows = [];
+
+    if (tableExists($pdo, 'transactions')) {
+        $cols = getTableColumns($pdo, 'transactions');
+        $hasSource = in_array('source', $cols, true);
+        $sourceSelect = $hasSource ? "COALESCE(t.source, 'deposit')" : "'deposit'";
+        $whereSql = $hasSource
+            ? "WHERE LOWER(COALESCE(t.source, '')) LIKE '%deposit%' OR LOWER(COALESCE(t.source, '')) LIKE '%dep%'"
+            : "";
+
+        $sql = "
+            SELECT
+                t.id,
+                t.telegram_id,
+                t.amount,
+                {$sourceSelect} AS method_label,
+                t.status,
+                t.created_at,
+                COALESCE(NULLIF(TRIM(p.first_name), ''), 'Player') AS player_name
+            FROM transactions t
+            LEFT JOIN players p ON CAST(p.telegram_id AS TEXT) = CAST(t.telegram_id AS TEXT)
+            {$whereSql}
+            ORDER BY t.id DESC
+            LIMIT {$limit}
+        ";
+        $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
+    if (!$rows && tableExists($pdo, 'deposits')) {
+        $dCols = getTableColumns($pdo, 'deposits');
+        $methodExpr = in_array('method', $dCols, true)
+            ? "COALESCE(d.method, 'deposit')"
+            : (in_array('source', $dCols, true) ? "COALESCE(d.source, 'deposit')" : "'deposit'");
+        $sql = "
+            SELECT
+                d.id,
+                d.telegram_id,
+                d.amount,
+                {$methodExpr} AS method_label,
+                d.status,
+                d.created_at,
+                COALESCE(NULLIF(TRIM(p.first_name), ''), 'Player') AS player_name
+            FROM deposits d
+            LEFT JOIN players p ON CAST(p.telegram_id AS TEXT) = CAST(d.telegram_id AS TEXT)
+            ORDER BY d.id DESC
+            LIMIT {$limit}
+        ";
+        $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
+    if (!$rows) {
+        return "SMART BINGO — Recent Deposits\n\nNo deposit records found yet.";
+    }
+
+    $lines = ["SMART BINGO — Recent Deposits (Last " . count($rows) . ")\n"];
+    foreach ($rows as $idx => $r) {
+        $num = $idx + 1;
+        $name = trim((string)($r['player_name'] ?? 'Player')) ?: 'Player';
+        $tgId = trim((string)($r['telegram_id'] ?? ''));
+        $amt = number_format((float)($r['amount'] ?? 0), 2);
+        $rawMethod = strtolower(trim((string)($r['method_label'] ?? 'deposit')));
+        $methodLabel = str_contains($rawMethod, 'bank') || str_contains($rawMethod, 'cbe')
+            ? 'CBE/Bank'
+            : (str_contains($rawMethod, 'telebirr') ? 'Telebirr' : strtoupper(str_replace('tg_deposit:', '', $rawMethod)));
+        $status = ucfirst(strtolower(trim((string)($r['status'] ?? 'pending'))));
+        $created = trim((string)($r['created_at'] ?? ''));
+
+        $lines[] = "{$num}. {$name} ({$tgId}) — {$amt} ETB [{$methodLabel}] ({$status})"
+                 . ($created !== '' ? " [{$created}]" : '');
+    }
+
+    return implode("\n", $lines);
+}
+
+function buildPlayerLookupByIdText(PDO $pdo, string $rawTargetId): string {
+    $cleanId = preg_replace('/\D+/', '', trim($rawTargetId)) ?? '';
+    if ($cleanId === '') {
+        return "Please send a valid numeric Telegram ID.\nExample: /balance 710967613";
+    }
+
+    $stmt = $pdo->prepare("
+        SELECT telegram_id, first_name, username, balance, invites_count
+        FROM players
+        WHERE CAST(telegram_id AS TEXT) = ?
+        LIMIT 1
+    ");
+    $stmt->execute([$cleanId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$row) {
+        return "Player Not Found\n\nNo registered player found with Telegram ID: {$cleanId}";
+    }
+
+    $pName = trim((string)($row['first_name'] ?? 'Player')) ?: 'Player';
+    $pUser = trim((string)($row['username'] ?? ''));
+    $pBal  = number_format((float)($row['balance'] ?? 0.00), 2);
+    $pInv  = (int)($row['invites_count'] ?? 0);
+
+    return "SMART BINGO — Player Balance Lookup\n\n"
+         . "• Name: {$pName}" . ($pUser !== '' ? " (@{$pUser})" : '') . "\n"
+         . "• Telegram ID: {$row['telegram_id']}\n"
+         . "• Balance: {$pBal} ETB\n"
+         . "• Total Invites: {$pInv}";
+}
+
 function addLedger(PDO $pdo, string $telegramId, ?int $roomId, string $type, float $amount, float $before, float $after, string $note): void {
     try {
         if (!tableExists($pdo, 'balance_ledger')) return;
@@ -580,7 +704,7 @@ function notifyAdminReferral(
     }
 
     $maxReferrals = defined('MAX_REFERRALS_PER_USER') ? MAX_REFERRALS_PER_USER : 2;
-    $maxBonusCap = round($maxReferrals * 5.00, 2); // 10.00 ETB max for first 2 referrals
+    $maxBonusCap = round($maxReferrals * 5.00, 2);
 
     if ($newInvites > $maxReferrals) {
         $bonusLine = "Referral Bonus: +0.00 ETB (Max " . number_format($maxBonusCap, 2) . " ETB reached for first {$maxReferrals} players)";
@@ -970,15 +1094,16 @@ function broadcastPromoToPlayers(PDO $pdo, string $token, string $targetGroup, s
 
     $playerIds = resolveBonusTargetPlayerIds($pdo, $cleanGroup);
     $msg = buildPromoAnnouncementText($cleanGroup);
-    $playKeyboard = [
-        'inline_keyboard' => [[
-            ['text' => '🎮 Play Bingo', 'web_app' => ['url' => $webAppUrl]],
-        ]],
-    ];
 
     $sentCount = 0;
     foreach ($playerIds as $pid) {
-        if (sendPlayerNotification($pdo, $token, (string)$pid, $msg, $playKeyboard)) {
+        $pidStr = (string)$pid;
+        $playKeyboard = [
+            'inline_keyboard' => [[
+                ['text' => '🎮 Play Bingo', 'web_app' => ['url' => buildWebAppUrl($webAppUrl, $pidStr)]],
+            ]],
+        ];
+        if (sendPlayerNotification($pdo, $token, $pidStr, $msg, $playKeyboard)) {
             $sentCount++;
         }
     }
@@ -1048,6 +1173,7 @@ function notifyAndDepositBonus(
         return [
             'ok'          => true,
             'player_id'   => $canonicalId,
+            'player_name' => $playerName,
             'bonus'       => $amount,
             'new_balance' => $after,
             'notified'    => $notified,
@@ -1064,11 +1190,12 @@ function sendBonusAlertToTarget(
     string $token,
     string $targetSpec,
     float $amount,
-    string $note = 'Hello dear today we have a bonus'
+    string $note = 'Hello dear today we have a bonus',
+    bool $allowAnyAmount = false
 ): array {
     $allowedAmounts = [10.00, 20.00, 50.00];
     $amount = round($amount, 2);
-    if (!in_array($amount, $allowedAmounts, true)) {
+    if ($amount <= 0 || (!$allowAnyAmount && !in_array($amount, $allowedAmounts, true))) {
         return ['ok' => false, 'error' => 'Bonus alert amount must be 10, 20, or 50 ETB.'];
     }
 
@@ -1215,10 +1342,11 @@ function applyJoinReferralBonus(
     }
 }
 
-function buildMainMenuKeyboard(string $webAppUrl, bool $isAdmin): array {
+function buildMainMenuKeyboard(string $webAppUrl, bool $isAdmin, string $telegramId = '', string $firstName = ''): array {
+    $launchUrl = buildWebAppUrl($webAppUrl, $telegramId, $firstName);
     $rows = [
         [
-            ['text' => 'Play Bingo', 'web_app' => ['url' => $webAppUrl]],
+            ['text' => 'Play Bingo', 'web_app' => ['url' => $launchUrl]],
             ['text' => 'My Balance'],
         ],
         [
@@ -1255,6 +1383,18 @@ function parseAdminCallback(string $data, string $fallbackText = ''): ?array {
 
     if ($trimmed === 'admin_recent_invites') {
         return ['kind' => 'recent_invites'];
+    }
+
+    if ($trimmed === 'admin_recent_deposits') {
+        return ['kind' => 'recent_deposits'];
+    }
+
+    if ($trimmed === 'admin_ask_id_balance') {
+        return ['kind' => 'ask_id_balance'];
+    }
+
+    if ($trimmed === 'admin_ask_id_bonus') {
+        return ['kind' => 'ask_id_bonus'];
     }
 
     if ($trimmed === 'open_dep_promo_menu') {
@@ -1517,6 +1657,73 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                     ],
                 ]);
             }
+
+            http_response_code(200);
+            echo "OK";
+            exit;
+        }
+
+        if ($parsed['kind'] === 'recent_deposits') {
+            $depositsText = buildRecentDepositsText($pdo, 10);
+            tgPost($token, 'answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => 'Loaded recent deposits',
+                'show_alert'        => false,
+            ]);
+
+            if ($adminMsgId > 0) {
+                tgPost($token, 'editMessageText', [
+                    'chat_id'      => $adminChat,
+                    'message_id'   => $adminMsgId,
+                    'text'         => $depositsText,
+                    'reply_markup' => [
+                        'inline_keyboard' => [
+                            [
+                                ['text' => '💰 Check ID Balance', 'callback_data' => 'admin_ask_id_balance'],
+                                ['text' => '🎁 Give Bonus by ID', 'callback_data' => 'admin_ask_id_bonus'],
+                            ],
+                        ],
+                    ],
+                ]);
+            }
+
+            http_response_code(200);
+            echo "OK";
+            exit;
+        }
+
+        if ($parsed['kind'] === 'ask_id_balance') {
+            if ($fromId !== '') {
+                setUserBotState($pdo, $fromId, 'awaiting_admin_balance_id');
+            }
+            tgPost($token, 'answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => 'Send player Telegram ID',
+                'show_alert'        => false,
+            ]);
+            tgPost($token, 'sendMessage', [
+                'chat_id' => $adminChat,
+                'text'    => "Send the player's numeric Telegram ID to check their balance (or send /cancel):",
+            ]);
+
+            http_response_code(200);
+            echo "OK";
+            exit;
+        }
+
+        if ($parsed['kind'] === 'ask_id_bonus') {
+            if ($fromId !== '') {
+                setUserBotState($pdo, $fromId, 'awaiting_admin_bonus_id');
+            }
+            tgPost($token, 'answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => 'Send <telegram_id> <amount> [note]',
+                'show_alert'        => false,
+            ]);
+            tgPost($token, 'sendMessage', [
+                'chat_id' => $adminChat,
+                'text'    => "Send: <telegram_id> <amount> [note]\nExample: 710967613 25 Welcome bonus\n(or send /cancel)",
+            ]);
 
             http_response_code(200);
             echo "OK";
@@ -2123,7 +2330,7 @@ $isAdmin = ($adminId !== '' && (string)$userId === $adminId);
 $reply = null;
 $parseMode = '';
 $inlineMarkup = null;
-$replyMarkup = buildMainMenuKeyboard($webAppUrl, $isAdmin);
+$replyMarkup = buildMainMenuKeyboard($webAppUrl, $isAdmin, (string)$userId, $firstName);
 
 try {
     $pdo = getBingoPdo();
@@ -2142,10 +2349,37 @@ try {
     $isMenuCommand = in_array($text, [
         'Deposit', '/deposit', 'Withdraw', '/withdraw', 'My Balance', '/balance',
         'Share & Invite', '/invite', '/share', 'How to Play', '/help',
-        'My ID', '/myid', 'Support', '/support', 'Admin Stats', '/stats', '/menu', '/bonus'
-    ], true) || preg_match('/^\/start\b/i', $text);
+        'My ID', '/myid', 'Support', '/support', 'Admin Stats', '/stats', '/menu', '/bonus', '/cancel'
+    ], true) || preg_match('/^\/(start|balance|bonus|deposits|invites|bonusmenu|bonus10|bonus20|bonus50)\b/i', $text);
 
-    if (str_starts_with($currentState, 'awaiting_deposit_msg:') && $text !== '' && !$isMenuCommand) {
+    if ($isAdmin && preg_match('/^\/cancel$/i', $text)) {
+        setUserBotState($pdo, (string)$userId, '');
+        $reply = "Cancelled.";
+    } elseif ($isAdmin && $currentState === 'awaiting_admin_balance_id' && $text !== '' && !$isMenuCommand) {
+        setUserBotState($pdo, (string)$userId, '');
+        $reply = buildPlayerLookupByIdText($pdo, $text);
+    } elseif ($isAdmin && $currentState === 'awaiting_admin_bonus_id' && $text !== '' && !$isMenuCommand) {
+        if (preg_match('/^(\d+)\s+(\d+(?:\.\d{1,2})?)(?:\s+(.+))?$/', $text, $bInput)) {
+            $targetPid = (string)$bInput[1];
+            $bAmt = round((float)$bInput[2], 2);
+            $bNote = trim((string)($bInput[3] ?? 'Hello dear today we have a bonus'));
+            $res = sendBonusAlertToTarget($pdo, $token, $targetPid, $bAmt, $bNote, true);
+            if (!empty($res['ok'])) {
+                setUserBotState($pdo, (string)$userId, '');
+                $pName = (string)($res['player_name'] ?? 'Player');
+                $notifiedFlag = !empty($res['notified']) ? 'Yes' : 'Check user /start';
+                $reply = "Individual Bonus Credited!\n\n"
+                       . "• Player: {$pName} ({$targetPid})\n"
+                       . "• Bonus Added: +" . number_format($bAmt, 2) . " ETB\n"
+                       . "• New Balance: " . number_format((float)($res['new_balance'] ?? 0), 2) . " ETB\n"
+                       . "• Telegram Notified: {$notifiedFlag}";
+            } else {
+                $reply = "Could not apply bonus: " . ($res['error'] ?? 'Unknown error');
+            }
+        } else {
+            $reply = "Invalid format. Send: <telegram_id> <amount> [note]\nExample: 710967613 25 Welcome bonus\n(or /cancel)";
+        }
+    } elseif (str_starts_with($currentState, 'awaiting_deposit_msg:') && $text !== '' && !$isMenuCommand) {
         $methodKey = substr($currentState, strlen('awaiting_deposit_msg:'));
         $methodLabel = ($methodKey === 'bank') ? 'Bank Account (CBE)' : 'Telebirr';
 
@@ -2314,6 +2548,28 @@ try {
                . "Your Invite Link: {$inviteLink}"
                . $refBonusNote . "\n\n"
                . "Tap Play Bingo below or use the menu buttons.";
+    } elseif ($isAdmin && preg_match('/^\/deposits(?:\s+(\d+))?$/i', $text, $depMatch)) {
+        $lim = isset($depMatch[1]) ? (int)$depMatch[1] : 10;
+        $reply = buildRecentDepositsText($pdo, $lim);
+    } elseif ($isAdmin && preg_match('/^\/balance\s+(\d+)$/i', $text, $balIdMatch)) {
+        $reply = buildPlayerLookupByIdText($pdo, (string)$balIdMatch[1]);
+    } elseif ($isAdmin && preg_match('/^\/bonus\s+(\d+)\s+(\d+(?:\.\d{1,2})?)(?:\s+(.+))?$/i', $text, $customBonusMatch)) {
+        $targetPid = (string)$customBonusMatch[1];
+        $bAmt = round((float)$customBonusMatch[2], 2);
+        $bNote = trim((string)($customBonusMatch[3] ?? 'Hello dear today we have a bonus'));
+
+        $res = sendBonusAlertToTarget($pdo, $token, $targetPid, $bAmt, $bNote, true);
+        if (!empty($res['ok'])) {
+            $pName = (string)($res['player_name'] ?? 'Player');
+            $notifiedFlag = !empty($res['notified']) ? 'Yes' : 'Check user /start';
+            $reply = "Individual Bonus Credited!\n\n"
+                   . "• Player: {$pName} ({$targetPid})\n"
+                   . "• Bonus Added: +" . number_format($bAmt, 2) . " ETB\n"
+                   . "• New Balance: " . number_format((float)($res['new_balance'] ?? 0), 2) . " ETB\n"
+                   . "• Telegram Notified: {$notifiedFlag}";
+        } else {
+            $reply = "Could not apply bonus: " . ($res['error'] ?? 'Unknown error');
+        }
     } elseif ($isAdmin && preg_match('/^\/invites(?:\s+(\d+))?$/i', $text, $invMatch)) {
         $lim = isset($invMatch[1]) ? (int)$invMatch[1] : 10;
         $reply = buildRecentInvitesText($pdo, $lim);
@@ -2468,18 +2724,28 @@ try {
                            . "• Join Referrals: {$refTotal}\n"
                            . "• Pending Withdrawals: {$wPending}\n"
                            . "• Deposit Promo (50/100): {$promoStatus}\n\n"
-                           . "Tap below to manage Bonus Alerts, Deposit Promo, or view Recent Invites, or use:\n"
+                           . "Tap below to manage Deposits, ID Balances, Bonuses, or Promos, or use:\n"
+                           . "• /deposits [limit]\n"
+                           . "• /balance <telegram_id>\n"
+                           . "• /bonus <telegram_id> <amount> [note]\n"
                            . "• /invites [limit]\n"
                            . "• /bonusmenu [all|new|zero|<telegram_id>]\n"
                            . "• /bonus10 | /bonus20 | /bonus50 <all|new|zero|<telegram_id>> [note]";
                     $inlineMarkup = [
                         'inline_keyboard' => [
                             [
-                                ['text' => '🎁 Bonus Alert Menu', 'callback_data' => 'open_bonus_menu:picker'],
+                                ['text' => '📥 Recent Deposits', 'callback_data' => 'admin_recent_deposits'],
+                                ['text' => '💰 Check ID Balance', 'callback_data' => 'admin_ask_id_balance'],
+                            ],
+                            [
+                                ['text' => '🎁 Give Bonus by ID', 'callback_data' => 'admin_ask_id_bonus'],
                                 ['text' => '📋 Recent Invites', 'callback_data' => 'admin_recent_invites'],
                             ],
                             [
+                                ['text' => '🎉 Bonus Alert Menu', 'callback_data' => 'open_bonus_menu:picker'],
                                 ['text' => '💸 Deposit Promo (50/100)', 'callback_data' => 'open_dep_promo_menu'],
+                            ],
+                            [
                                 ['text' => '📢 Post Promo (2h)', 'callback_data' => 'post_dep_promo_now'],
                             ],
                         ],
