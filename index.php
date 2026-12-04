@@ -764,6 +764,14 @@
       <div style="color:var(--text-main);margin-top:2px;">
         Please open <strong>Play Bingo</strong> directly inside your Telegram bot so your approved balance loads properly.
       </div>
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+        <a href="https://t.me/SmartBingoHub_bot?start=app" class="btn-gold" style="display:inline-block;width:auto;padding:5px 10px;font-size:0.74rem;text-decoration:none;">
+          Open in Telegram Bot
+        </a>
+        <button type="button" class="btn-secondary-dark" style="padding:5px 10px;font-size:0.74rem;" onclick="applyDetectedIdentity()">
+          Retry Detect
+        </button>
+      </div>
     </div>
 
     <div class="onboarding-strip">
@@ -1056,9 +1064,11 @@
         return tg.initDataUnsafe.user;
       }
       try {
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const searchParams = new URLSearchParams(window.location.search);
         const rawInit = (tg && typeof tg.initData === 'string' && tg.initData)
           ? tg.initData
-          : (new URLSearchParams(window.location.hash.slice(1)).get('tgWebAppData') || '');
+          : (hashParams.get('tgWebAppData') || searchParams.get('tgWebAppData') || '');
         if (rawInit) {
           const params = new URLSearchParams(rawInit);
           const userJson = params.get('user');
@@ -1094,7 +1104,6 @@
         }
       }
 
-      // Clean up any old random guest IDs from prior versions
       sessionStorage.removeItem('Smart_bingo_guest_id');
 
       return sessionStorage.getItem('Smart_bingo_tg_id')
@@ -1163,16 +1172,17 @@
         telegramId = detectedId;
       }
       playerName = resolveDisplayName();
-      document.getElementById('profile-name').textContent = playerName;
-      document.getElementById('profile-avatar').textContent = (playerName.charAt(0) || 'P').toUpperCase();
-      document.getElementById('profile-id').textContent = telegramId || 'Not connected';
+      const nameEl = document.getElementById('profile-name');
+      const avatarEl = document.getElementById('profile-avatar');
+      const idEl = document.getElementById('profile-id');
+      if (nameEl) nameEl.textContent = playerName;
+      if (avatarEl) avatarEl.textContent = (playerName.charAt(0) || 'P').toUpperCase();
+      if (idEl) idEl.textContent = telegramId || 'Not connected';
       updateAuthWarningBanner();
       if (telegramId) {
         syncBalance();
       }
     }
-
-    applyDetectedIdentity();
 
     const DEPOSIT_METHODS = {
       telebirr: {
@@ -1594,7 +1604,18 @@
         updateAuthWarningBanner();
         return;
       }
-      fetch(`api.php?action=get_balance&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
+      const tgUsername = (user && user.username) ? user.username : '';
+      const params = new URLSearchParams({
+        action: 'get_balance',
+        telegram_id: telegramId,
+        first_name: playerName,
+        username: tgUsername,
+        _t: String(Date.now())
+      });
+      if (referrerId) {
+        params.set('referrer_id', referrerId);
+      }
+      fetch(`api.php?${params.toString()}`, {
         cache: 'no-store'
       })
         .then(r => r.json())
@@ -2006,6 +2027,11 @@
       }
     }
 
+    applyDetectedIdentity();
+    if (tg && typeof tg.onEvent === 'function') {
+      tg.onEvent('viewportChanged', applyDetectedIdentity);
+      tg.onEvent('themeChanged', applyDetectedIdentity);
+    }
     setTimeout(applyDetectedIdentity, 350);
     setTimeout(applyDetectedIdentity, 1000);
     setInterval(syncBalance, 5000);
