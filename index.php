@@ -1053,21 +1053,26 @@
   </nav>
 
   <script>
-    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    function getWebApp() {
+      return (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+    }
+
+    const tg = getWebApp();
     if (tg) {
       try { tg.ready(); } catch (_) {}
       try { tg.expand(); } catch (_) {}
     }
 
     function extractTelegramUserFromInitData() {
-      if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) {
-        return tg.initDataUnsafe.user;
+      const liveTg = getWebApp();
+      if (liveTg && liveTg.initDataUnsafe && liveTg.initDataUnsafe.user && liveTg.initDataUnsafe.user.id) {
+        return liveTg.initDataUnsafe.user;
       }
       try {
         const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
         const searchParams = new URLSearchParams(window.location.search);
-        const rawInit = (tg && typeof tg.initData === 'string' && tg.initData)
-          ? tg.initData
+        const rawInit = (liveTg && typeof liveTg.initData === 'string' && liveTg.initData)
+          ? liveTg.initData
           : (hashParams.get('tgWebAppData') || searchParams.get('tgWebAppData') || '');
         if (rawInit) {
           const params = new URLSearchParams(rawInit);
@@ -1112,8 +1117,9 @@
     }
 
     function getReferrerId() {
+      const liveTg = getWebApp();
       const p = new URLSearchParams(window.location.search);
-      const raw = p.get('start') || p.get('ref') || (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+      const raw = p.get('start') || p.get('ref') || (liveTg && liveTg.initDataUnsafe && liveTg.initDataUnsafe.start_param) || '';
       const cleaned = raw.replace(/^ref[_-]?/i, '').replace(/\D+/g, '');
       if (cleaned) { localStorage.setItem('Smart_bingo_ref_id', cleaned); return cleaned; }
       return localStorage.getItem('Smart_bingo_ref_id') || '';
@@ -1166,6 +1172,11 @@
     }
 
     function applyDetectedIdentity() {
+      const liveTg = getWebApp();
+      if (liveTg) {
+        try { liveTg.ready(); } catch (_) {}
+        try { liveTg.expand(); } catch (_) {}
+      }
       user = extractTelegramUserFromInitData();
       const detectedId = getUserId();
       if (detectedId && detectedId !== telegramId) {
@@ -2028,9 +2039,10 @@
     }
 
     applyDetectedIdentity();
-    if (tg && typeof tg.onEvent === 'function') {
-      tg.onEvent('viewportChanged', applyDetectedIdentity);
-      tg.onEvent('themeChanged', applyDetectedIdentity);
+    const activeTg = getWebApp();
+    if (activeTg && typeof activeTg.onEvent === 'function') {
+      activeTg.onEvent('viewportChanged', applyDetectedIdentity);
+      activeTg.onEvent('themeChanged', applyDetectedIdentity);
     }
     setTimeout(applyDetectedIdentity, 350);
     setTimeout(applyDetectedIdentity, 1000);
