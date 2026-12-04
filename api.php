@@ -793,23 +793,46 @@ $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
 if ($action === 'get_balance') {
     $telegramId = trim((string)($_GET['telegram_id'] ?? ''));
+    $rawFirstName = trim((string)($_GET['first_name'] ?? ''));
+    $rawUsername = ltrim(trim((string)($_GET['username'] ?? '')), '@');
+    $rawRef = preg_replace('/^ref[_-]?/i', '', trim((string)($_GET['referrer_id'] ?? ''))) ?? '';
+    $refId = preg_replace('/\D+/', '', $rawRef) ?? '';
 
     if ($telegramId === '' || $telegramId === 'undefined' || $telegramId === 'null') {
         echo json_encode(['success' => false, 'balance' => 0.00, 'error' => 'Invalid Telegram ID']);
         exit;
     }
 
-    $stmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
+    $stmt = $pdo->prepare("SELECT balance, first_name, username FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
     $stmt->execute([$telegramId]);
     $player = $stmt->fetch(PDO::FETCH_ASSOC);
 
+    $effectiveName = ($rawFirstName !== '' && strcasecmp($rawFirstName, 'Player') !== 0)
+        ? $rawFirstName
+        : ($rawUsername !== '' ? $rawUsername : 'Player');
+    $now = gmdate('Y-m-d H:i:s');
+
     if ($player) {
         $balance = round((float)$player['balance'], 2);
+        $existingFirst = trim((string)($player['first_name'] ?? ''));
+        if ($rawFirstName !== '' && strcasecmp($rawFirstName, 'Player') !== 0 && $existingFirst !== $rawFirstName) {
+            $pdo->prepare("UPDATE players SET first_name = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
+                ->execute([$rawFirstName, $now, $telegramId]);
+        }
+        if ($rawUsername !== '' && (string)($player['username'] ?? '') !== $rawUsername) {
+            $pdo->prepare("UPDATE players SET username = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
+                ->execute([$rawUsername, $now, $telegramId]);
+        }
     } else {
         $initialBal = 0.00;
-        $now = gmdate('Y-m-d H:i:s');
-        $stmtIns = $pdo->prepare("INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, created_at, updated_at) VALUES (?, ?, 'Player', '', 'WebUser', ?, ?, ?)");
-        $stmtIns->execute([$telegramId, $telegramId, $initialBal, $now, $now]);
+        $pCols = getColumnNames($pdo, 'players');
+        if (in_array('referred_by', $pCols, true) && $refId !== '' && $refId !== $telegramId) {
+            $stmtIns = $pdo->prepare("INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, referred_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'WebUser', ?, ?, ?, ?)");
+            $stmtIns->execute([$telegramId, $telegramId, $effectiveName, $rawUsername, $initialBal, $refId, $now, $now]);
+        } else {
+            $stmtIns = $pdo->prepare("INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, created_at, updated_at) VALUES (?, ?, ?, ?, 'WebUser', ?, ?, ?)");
+            $stmtIns->execute([$telegramId, $telegramId, $effectiveName, $rawUsername, $initialBal, $now, $now]);
+        }
         $balance = $initialBal;
     }
 
