@@ -94,6 +94,185 @@
       cursor: pointer;
     }
 
+    .hud-stats-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      background: #146358;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      padding: 6px 8px;
+      margin-bottom: 6px;
+      flex-wrap: wrap;
+    }
+
+    .hud-stat {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-width: 44px;
+      line-height: 1.15;
+    }
+
+    .hud-stat-lbl {
+      font-size: 0.62rem;
+      color: #b7dfd9;
+      font-weight: 600;
+    }
+
+    .hud-stat-val {
+      font-size: 0.78rem;
+      font-weight: 900;
+      color: #ffffff;
+    }
+
+    .hud-hint-btn {
+      background: #1ea886;
+      color: #ffffff;
+      border: 1px solid #6ee7b7;
+      border-radius: 14px;
+      padding: 4px 10px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .hud-hint-btn.is-off {
+      background: #374151;
+      border-color: #6b7280;
+      color: #d1d5db;
+    }
+
+    .hud-calls-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #105349;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px;
+      padding: 6px 8px;
+      margin-bottom: 8px;
+    }
+
+    .hud-recent-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .hud-call-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 40px;
+      height: 32px;
+      padding: 0 9px;
+      border-radius: 16px;
+      background: #1d7d6e;
+      color: #ffffff;
+      font-weight: 900;
+      font-size: 0.78rem;
+    }
+
+    .hud-call-pill.current {
+      background: #f59e0b;
+      color: #111827;
+      min-width: 48px;
+      height: 36px;
+      border-radius: 18px;
+      font-size: 0.88rem;
+    }
+
+    .hud-toggles {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .hud-toggle-item {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.72rem;
+      font-weight: 800;
+    }
+
+    .hud-switch {
+      position: relative;
+      display: inline-block;
+      width: 38px;
+      height: 20px;
+      margin: 0;
+    }
+
+    .hud-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .hud-slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: #4b5563;
+      border-radius: 20px;
+      transition: 0.2s;
+    }
+
+    .hud-slider::before {
+      content: "";
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      left: 3px;
+      bottom: 3px;
+      background: #ffffff;
+      border-radius: 50%;
+      transition: 0.2s;
+    }
+
+    .hud-switch input:checked + .hud-slider {
+      background: #f59e0b;
+    }
+
+    .hud-switch input:checked + .hud-slider::before {
+      transform: translateX(18px);
+    }
+
+    .hud-bottom-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin: 8px 0 10px;
+    }
+
+    .hud-pill-btn {
+      border: none;
+      border-radius: 22px;
+      padding: 9px 14px;
+      font-size: 0.86rem;
+      font-weight: 900;
+      color: #ffffff;
+      cursor: pointer;
+    }
+
+    .hud-pill-btn.refresh {
+      background: #22c55e;
+    }
+
+    .hud-pill-btn.leave {
+      background: #ef4444;
+    }
+
+    body.hints-off .bingo-cell.hint-ready {
+      background: #e2e8f0;
+      color: #0f172a;
+      box-shadow: none;
+    }
+
     .section-title {
       font-size: 1.22rem;
       font-weight: 900;
@@ -528,6 +707,12 @@
       font-weight: 900;
     }
 
+    .bingo-cell.hint-ready {
+      box-shadow: inset 0 0 0 2px #f59e0b;
+      background: #fef3c7;
+      color: #111827;
+    }
+
     .bingo-cell.win-highlight {
       background: var(--accent-gold);
       color: #111827;
@@ -752,11 +937,60 @@
   </header>
   <div class="top-stripe"></div>
 
+  <!-- SHARED GAME HUD MENU BAR (Visible on Lobby, Waiting & Playroom) -->
+  <div id="shared-game-hud" class="container d-none" style="padding-left:10px;padding-right:10px;margin-top:6px;">
+    <div class="hud-stats-bar">
+      <div class="hud-stat">
+        <span class="hud-stat-lbl">Game</span>
+        <span class="hud-stat-val" id="hud-game-code">--</span>
+      </div>
+      <div class="hud-stat">
+        <span class="hud-stat-lbl">Derash</span>
+        <span class="hud-stat-val" id="hud-derash">0.00</span>
+      </div>
+      <div class="hud-stat">
+        <span class="hud-stat-lbl">Bonus</span>
+        <span class="hud-stat-val" id="hud-bonus">0</span>
+      </div>
+      <div class="hud-stat">
+        <span class="hud-stat-lbl">Bet</span>
+        <span class="hud-stat-val" id="hud-bet">0</span>
+      </div>
+      <div class="hud-stat">
+        <span class="hud-stat-lbl">Calls</span>
+        <span class="hud-stat-val" id="hud-calls">0</span>
+      </div>
+      <button type="button" class="hud-hint-btn" id="hud-hint-btn" onclick="toggleHintMode()">Hint ON</button>
+    </div>
+
+    <div class="hud-calls-controls">
+      <div class="hud-recent-pills">
+        <span class="hud-call-pill" id="hud-call-prev2">--</span>
+        <span class="hud-call-pill" id="hud-call-prev1">--</span>
+        <span class="hud-call-pill current" id="hud-call-now">--</span>
+      </div>
+
+      <div class="hud-toggles">
+        <div class="hud-toggle-item">
+          <span>Auto</span>
+          <label class="hud-switch">
+            <input type="checkbox" id="hud-auto-switch" checked onchange="syncAutoModeFromHud(this.checked)">
+            <span class="hud-slider"></span>
+          </label>
+        </div>
+        <div class="hud-toggle-item">
+          <span id="hud-sound-label">ON</span>
+          <button type="button" class="btn-secondary-dark" style="padding:3px 7px;font-size:0.74rem;" id="hud-sound-btn" onclick="toggleSound()">🔊</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- SCREEN 1: CHOOSE TABLE & CARTELAS -->
   <section id="screen-game" class="container" style="padding-left:10px;padding-right:10px;">
     <h1 class="section-title">Choose a table</h1>
     <p class="section-sub">
-      Pick up to 3 cartelas. 15s countdown starts once held. 1 line wins 80% (20% fee); single winner per round.
+      Pick up to 3 cartelas. 15s countdown starts once held. 1 line wins 80% Derash (20% fee); single winner per round.
     </p>
 
     <div id="tg-auth-warning" class="card-panel d-none" style="border-color:#ef4444;background:rgba(239,68,68,0.14);font-size:0.78rem;">
@@ -782,14 +1016,12 @@
       </div>
     </div>
 
-    <!-- Direct Deposit Box (shown when clicking Deposit) -->
     <div id="simple-deposit-box" class="card-panel d-none" style="border-color: var(--accent-gold);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
         <strong style="color:var(--accent-gold);font-size:0.9rem;">Deposit (Sent for Approval)</strong>
         <button type="button" class="btn-secondary-dark" style="padding:2px 8px;font-size:0.72rem;" onclick="toggleDepositBox(false)">Close</button>
       </div>
 
-      <!-- Step 1: Choose Telebirr or Bank Account -->
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
         <button type="button" id="pick-telebirr" class="btn-gold" style="padding:7px;font-size:0.8rem;" onclick="chooseDepositMethod('telebirr')">
           Telebirr
@@ -799,7 +1031,6 @@
         </button>
       </div>
 
-      <!-- Step 2: Shows ONLY the selected method's account number + Copy button -->
       <div id="selected-method-card" style="background:#0b2429;border:1px solid var(--line-border);border-radius:10px;padding:8px 10px;margin-bottom:8px;">
         <div style="font-size:0.72rem;color:var(--text-muted);" id="selected-method-hint">
           Copy Telebirr number, pay (min 10 ETB), then paste SMS below for approval:
@@ -813,7 +1044,6 @@
         <div style="font-size:0.7rem;color:var(--text-muted);margin-top:2px;" id="selected-account-holder">LALISA SHAFE</div>
       </div>
 
-      <!-- Step 3: Paste payment message & submit for approval -->
       <input type="number" id="dep-amt" class="form-control form-control-sm mb-2"
              style="background:#0b2429;color:#fff;border-color:var(--line-border);"
              placeholder="Amount in ETB (min 10)" min="10" step="0.01" />
@@ -831,7 +1061,7 @@
       <div class="table-big-amt">10</div>
       <div style="flex:1;">
         <div class="table-meta-title">ETB per cartela</div>
-        <div class="table-meta-sub">1 line to win &bull; 80% pool &bull; 20% fee</div>
+        <div class="table-meta-sub">1 line to win &bull; 80% Derash &bull; 20% fee</div>
       </div>
       <span class="radio-ring"></span>
     </label>
@@ -841,7 +1071,7 @@
       <div class="table-big-amt">20</div>
       <div style="flex:1;">
         <div class="table-meta-title">ETB per cartela</div>
-        <div class="table-meta-sub">1 line to win &bull; 80% pool &bull; 20% fee</div>
+        <div class="table-meta-sub">1 line to win &bull; 80% Derash &bull; 20% fee</div>
       </div>
       <span class="radio-ring"></span>
     </label>
@@ -851,7 +1081,7 @@
       <div class="table-big-amt">50</div>
       <div style="flex:1;">
         <div class="table-meta-title">ETB per cartela</div>
-        <div class="table-meta-sub">1 line to win &bull; 80% pool &bull; 20% fee</div>
+        <div class="table-meta-sub">1 line to win &bull; 80% Derash &bull; 20% fee</div>
       </div>
       <span class="radio-ring"></span>
     </label>
@@ -859,7 +1089,7 @@
     <div class="card-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <div style="font-weight:800;font-size:0.82rem;">Stake <span id="active-stake-label">10</span> ETB / cartela</div>
-        <div style="font-size:0.76rem;color:var(--accent-gold);font-weight:800;" id="setup-prize-pool">Prize: 0.00 ETB</div>
+        <div style="font-size:0.76rem;color:var(--accent-gold);font-weight:800;" id="setup-prize-pool">Derash: 0.00 ETB</div>
       </div>
       <div class="legend-row">
         <span><i class="legend-dot yours"></i>Yours</span>
@@ -894,7 +1124,7 @@
       </div>
       <div class="recent-balls-row" id="wait-recent-balls"></div>
       <div class="stats-strip-3">
-        <div><strong id="wait-derash">0.00</strong><span class="lbl">ETB prize</span></div>
+        <div><strong id="wait-derash">0.00</strong><span class="lbl">Derash (80%)</span></div>
         <div><strong id="wait-calls">0/75</strong><span class="lbl">called</span></div>
         <div><strong id="wait-game-code">--</strong><span class="lbl">game</span></div>
         <button type="button" class="btn-secondary-dark" style="padding:4px 8px;font-size:0.7rem;" onclick="leaveToSetup()">Tables</button>
@@ -902,6 +1132,11 @@
     </div>
 
     <div id="wait-master-grid" class="master-rows-wrap"></div>
+
+    <div class="hud-bottom-bar">
+      <button type="button" class="hud-pill-btn refresh" onclick="refreshCurrentGameState()">Refresh</button>
+      <button type="button" class="hud-pill-btn leave" onclick="leaveToSetup()">Leave</button>
+    </div>
   </section>
 
   <!-- SCREEN 3: LOBBY 15s COUNTDOWN -->
@@ -912,7 +1147,7 @@
         <div class="countdown-ring-inner" id="lobby-timer">15s</div>
       </div>
       <div style="flex:1;">
-        <div style="font-size:0.7rem;color:var(--text-muted);font-weight:700;">Winner prize (80% pool)</div>
+        <div style="font-size:0.7rem;color:var(--text-muted);font-weight:700;">Derash prize (80% pool &bull; 20% fee)</div>
         <div style="font-size:1.35rem;font-weight:900;color:var(--accent-gold);line-height:1.1;" id="lobby-prize-pool">0.00 ETB</div>
         <div style="font-size:0.74rem;color:var(--text-muted);margin-top:2px;" id="lobby-player-count">Players Joined: 1</div>
       </div>
@@ -921,9 +1156,9 @@
       <div style="font-weight:800;font-size:0.8rem;margin-bottom:3px;">Your Reserved Cartelas</div>
       <div id="lobby-cartelas-preview" class="mini-preview-strip"></div>
     </div>
-    <div class="lobby-actions-row">
-      <button type="button" class="btn-gold" style="padding:9px;font-size:0.86rem;" onclick="playAgainQuick()">New Round</button>
-      <button type="button" class="btn-secondary-dark" style="padding:9px;font-size:0.86rem;" onclick="leaveToSetup()">Leave Lobby</button>
+    <div class="hud-bottom-bar">
+      <button type="button" class="hud-pill-btn refresh" onclick="refreshCurrentGameState()">Refresh</button>
+      <button type="button" class="hud-pill-btn leave" onclick="leaveToSetup()">Leave</button>
     </div>
   </section>
 
@@ -940,7 +1175,7 @@
       <div class="recent-balls-row" id="play-recent-balls"></div>
 
       <div class="stats-strip-3">
-        <div><strong id="play-derash">0</strong><span class="lbl">ETB prize</span></div>
+        <div><strong id="play-derash">0</strong><span class="lbl">Derash (80%)</span></div>
         <div><strong id="play-calls">0/75</strong><span class="lbl">called</span></div>
         <div><strong id="play-cartelas-count">1</strong><span class="lbl">cartelas</span></div>
         <button id="sound-toggle" class="btn-secondary-dark" style="width:28px;height:28px;border-radius:50%;font-size:0.74rem;padding:0;" onclick="toggleSound()">🔊</button>
@@ -953,11 +1188,15 @@
 
     <div class="playroom-footer-bar">
       <label style="display:flex;align-items:center;gap:5px;font-size:0.74rem;cursor:pointer;margin:0;">
-        <input type="checkbox" id="auto-checkbox" checked onchange="toggleAutoMode()">
+        <input type="checkbox" id="auto-checkbox" checked onchange="syncAutoModeFromPlayroom(this.checked)">
         <span>Auto <strong id="auto-status-label" style="color:#4ade80;">ON</strong></span>
       </label>
       <span style="font-size:0.7rem;color:var(--text-muted);">Game <strong id="play-game-code">--</strong></span>
-      <button class="btn-secondary-dark" style="padding:4px 9px;font-size:0.7rem;" onclick="leaveToSetup()">Exit</button>
+    </div>
+
+    <div class="hud-bottom-bar">
+      <button type="button" class="hud-pill-btn refresh" onclick="refreshCurrentGameState()">Refresh</button>
+      <button type="button" class="hud-pill-btn leave" onclick="leaveToSetup()">Leave</button>
     </div>
   </section>
 
@@ -1155,11 +1394,100 @@
     let calledNumbers = [];
     let lastAnnouncedNumber = null;
     let autoMode = true;
+    let hintMode = true;
     let winnerModalShownForRoom = null;
     let roomPollInterval = null;
     let gameHistory = [];
     let soundEnabled = true;
     let audioCtx = null;
+
+    function updateHudMenu(room) {
+      const hud = document.getElementById('shared-game-hud');
+      const onGameScreen = ['lobby', 'wait-active', 'playroom'].includes(
+        ['game', 'wait-active', 'lobby', 'playroom', 'history', 'wallet', 'profile']
+          .find(s => !document.getElementById(`screen-${s}`)?.classList.contains('d-none')) || ''
+      );
+      if (!hud) return;
+      hud.classList.toggle('d-none', !onGameScreen);
+
+      const code = (room && room.game_code) ? room.game_code : currentGameCode;
+      const derash = (room && room.derash !== undefined) ? Number(room.derash) : Number(currentDerash || 0);
+      const bonus = (room && room.bonus !== undefined) ? Number(room.bonus) : 0;
+      const bet = (room && room.bet !== undefined)
+        ? Number(room.bet)
+        : (selectedCartelaNumbers.length * selectedStake);
+      const callsArr = (room && Array.isArray(room.called_numbers)) ? room.called_numbers : calledNumbers;
+      const callsCount = (room && room.calls_count !== undefined) ? Number(room.calls_count) : callsArr.length;
+
+      document.getElementById('hud-game-code').textContent = code || '--';
+      document.getElementById('hud-derash').textContent = derash.toFixed(2);
+      document.getElementById('hud-bonus').textContent = String(bonus);
+      document.getElementById('hud-bet').textContent = String(Math.round(bet));
+      document.getElementById('hud-calls').textContent = String(callsCount);
+
+      const n0 = callsArr.length >= 1 ? callsArr[callsArr.length - 1] : null;
+      const n1 = callsArr.length >= 2 ? callsArr[callsArr.length - 2] : null;
+      const n2 = callsArr.length >= 3 ? callsArr[callsArr.length - 3] : null;
+
+      document.getElementById('hud-call-prev2').textContent = n2 ? `${getBallLetter(n2)}${n2}` : '--';
+      document.getElementById('hud-call-prev1').textContent = n1 ? `${getBallLetter(n1)}${n1}` : '--';
+      document.getElementById('hud-call-now').textContent = n0 ? `${getBallLetter(n0)}${n0}` : '--';
+    }
+
+    function toggleHintMode() {
+      hintMode = !hintMode;
+      const btn = document.getElementById('hud-hint-btn');
+      if (btn) {
+        btn.textContent = hintMode ? 'Hint ON' : 'Hint OFF';
+        btn.classList.toggle('is-off', !hintMode);
+      }
+      document.body.classList.toggle('hints-off', !hintMode);
+    }
+
+    function syncAutoModeFromHud(checked) {
+      autoMode = Boolean(checked);
+      const cb = document.getElementById('auto-checkbox');
+      if (cb) cb.checked = autoMode;
+      const label = document.getElementById('auto-status-label');
+      if (label) {
+        label.textContent = autoMode ? 'ON' : 'OFF';
+        label.style.color = autoMode ? '#4ade80' : '#ff8c00';
+      }
+    }
+
+    function syncAutoModeFromPlayroom(checked) {
+      autoMode = Boolean(checked);
+      const hudSw = document.getElementById('hud-auto-switch');
+      if (hudSw) hudSw.checked = autoMode;
+      const label = document.getElementById('auto-status-label');
+      if (label) {
+        label.textContent = autoMode ? 'ON' : 'OFF';
+        label.style.color = autoMode ? '#4ade80' : '#ff8c00';
+      }
+    }
+
+    function refreshCurrentGameState() {
+      syncBalance();
+      if (currentRoomId) {
+        fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+          cache: 'no-store'
+        })
+          .then(r => r.json())
+          .then(data => {
+            if (!data.success || !data.room) return;
+            const room = data.room;
+            updateHudMenu(room);
+            if (room.status === 'finished') {
+              openWinnerModal(room.room_id, room.winners || [], room);
+            } else if (room.status === 'active') {
+              renderPlayroomScreen(room);
+            }
+          })
+          .catch(() => {});
+      } else {
+        pollSetupRoomStatus();
+      }
+    }
 
     function updateAuthWarningBanner() {
       const warn = document.getElementById('tg-auth-warning');
@@ -1485,6 +1813,7 @@
       });
       const target = document.getElementById(`screen-${screenName}`);
       if (target) target.classList.remove('d-none');
+      updateHudMenu();
     }
 
     function leaveToSetup() {
@@ -1537,6 +1866,11 @@
       soundEnabled = !soundEnabled;
       const btn = document.getElementById('sound-toggle');
       if (btn) btn.textContent = soundEnabled ? '🔊' : '🔇';
+      const hudBtn = document.getElementById('hud-sound-btn');
+      if (hudBtn) hudBtn.textContent = soundEnabled ? '🔊' : '🔇';
+      const hudLbl = document.getElementById('hud-sound-label');
+      if (hudLbl) hudLbl.textContent = soundEnabled ? 'ON' : 'OFF';
+
       if (!soundEnabled && 'speechSynthesis' in window) {
         try { window.speechSynthesis.cancel(); } catch (_) {}
       } else if (soundEnabled) {
@@ -1686,8 +2020,9 @@
           const isFree = idx === 12;
           const isMarked = isFree || Boolean(item.marked[idx]);
           const isWinCell = winSet.has(idx);
+          const isHintCell = !isFree && !isMarked && !isWinCell && calledSet.has(num);
           const cls = 'bingo-cell' +
-            (isWinCell ? ' win-highlight' : (isFree ? ' free' : (isMarked ? ' marked' : '')));
+            (isWinCell ? ' win-highlight' : (isFree ? ' free' : (isMarked ? ' marked' : (isHintCell ? ' hint-ready' : ''))));
           return `<div class="${cls}">${isFree ? '★' : num}</div>`;
         }).join('');
 
@@ -1709,14 +2044,6 @@
           </div>
         `;
       }).join('');
-    }
-
-    function toggleAutoMode() {
-      const cb = document.getElementById('auto-checkbox');
-      autoMode = cb ? cb.checked : !autoMode;
-      const label = document.getElementById('auto-status-label');
-      label.textContent = autoMode ? 'ON' : 'OFF';
-      label.style.color = autoMode ? '#4ade80' : '#ff8c00';
     }
 
     function openWinnerModal(roomId, winners, roomObj) {
@@ -1744,11 +2071,11 @@
           : (didIWin ? playerName : 'Player');
         const prizeAmt = Number(firstWinner.prize ?? (roomObj && roomObj.derash) ?? 0).toFixed(2);
         topNameEl.textContent = winnerDisplay;
-        banner.textContent = `Won ${prizeAmt} ETB (80% pool)`;
+        banner.textContent = `Won ${prizeAmt} ETB (80% Derash)`;
       } else {
         const fallbackPrize = Number((roomObj && roomObj.derash) || currentDerash || 0).toFixed(2);
         topNameEl.textContent = playerName;
-        banner.textContent = `Round Winner (${fallbackPrize} ETB pool)`;
+        banner.textContent = `Round Winner (${fallbackPrize} ETB Derash)`;
       }
 
       const winBoard = (firstWinner && Array.isArray(firstWinner.board) && firstWinner.board.length === 25)
@@ -1796,6 +2123,7 @@
 
     function renderWaitActiveScreen(room, customMsg = '') {
       showOnlyScreen('wait-active');
+      updateHudMenu(room);
       document.getElementById('wait-active-banner').textContent =
         customMsg || 'Please wait until this game ends; you will start in the next round.';
       document.getElementById('wait-game-code').textContent = room.game_code || '--';
@@ -1815,7 +2143,9 @@
       currentDerash = Number(room.derash || 0);
       const arr = Array.isArray(room.called_numbers) ? room.called_numbers : [];
       const latest = arr.length > 0 ? arr[arr.length - 1] : null;
+      calledNumbers = arr;
 
+      updateHudMenu(room);
       document.getElementById('play-game-code').textContent = currentGameCode;
       document.getElementById('play-derash').textContent = currentDerash.toFixed(0);
       document.getElementById('play-calls').textContent = `${arr.length}/75`;
@@ -1828,18 +2158,19 @@
         announceBall(getBallLetter(latest), latest);
       }
 
-      calledNumbers = arr;
       renderRecentBalls('play-recent-balls', arr);
       renderHorizontalMasterBoard('play-master-grid', new Set(arr), latest);
 
       const calledSet = new Set(calledNumbers);
-      activePlayCartelas.forEach(item => {
-        item.board.forEach((num, idx) => {
-          if (idx !== 12 && calledSet.has(num) && !item.marked[idx]) {
-            item.marked[idx] = true;
-          }
+      if (autoMode) {
+        activePlayCartelas.forEach(item => {
+          item.board.forEach((num, idx) => {
+            if (idx !== 12 && calledSet.has(num) && !item.marked[idx]) {
+              item.marked[idx] = true;
+            }
+          });
         });
-      });
+      }
 
       renderAllPlayroomCartelas();
     }
@@ -1865,6 +2196,7 @@
             }
             if (room.status === 'waiting') {
               showOnlyScreen('lobby');
+              updateHudMenu(room);
               const secs = Math.max(0, Number(room.lobby_seconds_left || 0));
               document.getElementById('lobby-timer').textContent = `${secs}s`;
               updateCountdownRing('lobby-countdown-ring', secs, 15);
@@ -1898,12 +2230,12 @@
         .then(data => {
           if (!data.success) return;
           if (data.room && data.room.status === 'waiting') {
-            document.getElementById('setup-prize-pool').textContent = `Prize: ${Number(data.room.derash || 0).toFixed(2)} ETB`;
+            document.getElementById('setup-prize-pool').textContent = `Derash: ${Number(data.room.derash || 0).toFixed(2)} ETB`;
             takenCartelas = Array.isArray(data.room.taken_cartelas) ? data.room.taken_cartelas : [];
             selectedCartelaNumbers = selectedCartelaNumbers.filter(n => !takenCartelas.includes(n));
             buildCartelaPickerGrid();
           } else {
-            document.getElementById('setup-prize-pool').textContent = 'Prize: 0.00 ETB';
+            document.getElementById('setup-prize-pool').textContent = 'Derash: 0.00 ETB';
             takenCartelas = [];
             buildCartelaPickerGrid();
           }
