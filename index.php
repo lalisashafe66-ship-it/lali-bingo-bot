@@ -993,21 +993,6 @@
       Pick up to 3 cartelas. 15s countdown starts once held. 1 line wins 80% Derash (20% fee); single winner per round.
     </p>
 
-    <div id="tg-auth-warning" class="card-panel d-none" style="border-color:#ef4444;background:rgba(239,68,68,0.14);font-size:0.78rem;">
-      <strong style="color:#fca5a5;">Telegram Account Not Detected</strong>
-      <div style="color:var(--text-main);margin-top:2px;">
-        Please open <strong>Play Bingo</strong> directly inside your Telegram bot so your approved balance loads properly.
-      </div>
-      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
-        <a href="https://t.me/SmartBingoHub_bot?start=app" class="btn-gold" style="display:inline-block;width:auto;padding:5px 10px;font-size:0.74rem;text-decoration:none;">
-          Open in Telegram Bot
-        </a>
-        <button type="button" class="btn-secondary-dark" style="padding:5px 10px;font-size:0.74rem;" onclick="applyDetectedIdentity()">
-          Retry Detect
-        </button>
-      </div>
-    </div>
-
     <div class="onboarding-strip">
       <div class="onboarding-step-text">1. Share invite &bull; 2. Deposit ETB &bull; 3. Pick cartela</div>
       <div class="onboarding-btns">
@@ -1231,7 +1216,7 @@
     <div class="card-panel" style="text-align:center;">
       <div class="profile-badge-circle" id="profile-avatar">P</div>
       <div style="font-size:1.15rem;font-weight:800;" id="profile-name">Player</div>
-      <div style="color:var(--accent-green);font-size:0.82rem;margin-top:2px;">Verified player</div>
+      <div style="color:var(--accent-green);font-size:0.82rem;margin-top:2px;">Active player</div>
       <div style="color:var(--text-muted);font-size:0.76rem;margin-top:4px;">ID: <span id="profile-id">--</span></div>
       <div style="margin-top:10px;">
         <button type="button" class="btn-gold" style="padding:8px 12px;font-size:0.82rem;" onclick="shareInviteLink()">
@@ -1302,6 +1287,18 @@
       try { tg.expand(); } catch (_) {}
     }
 
+    function getOrCreateFallbackPlayerId() {
+      const existing = sessionStorage.getItem('Smart_bingo_tg_id')
+        || localStorage.getItem('Smart_bingo_saved_tg_id');
+      if (existing) return existing;
+
+      const randomSuffix = String(Math.floor(10000000 + Math.random() * 89999999));
+      const fallbackId = '90' + randomSuffix;
+      sessionStorage.setItem('Smart_bingo_tg_id', fallbackId);
+      localStorage.setItem('Smart_bingo_saved_tg_id', fallbackId);
+      return fallbackId;
+    }
+
     function extractTelegramUserFromInitData() {
       const liveTg = getWebApp();
       if (liveTg && liveTg.initDataUnsafe && liveTg.initDataUnsafe.user && liveTg.initDataUnsafe.user.id) {
@@ -1348,11 +1345,7 @@
         }
       }
 
-      sessionStorage.removeItem('Smart_bingo_guest_id');
-
-      return sessionStorage.getItem('Smart_bingo_tg_id')
-        || localStorage.getItem('Smart_bingo_saved_tg_id')
-        || '';
+      return getOrCreateFallbackPlayerId();
     }
 
     function getReferrerId() {
@@ -1489,16 +1482,6 @@
       }
     }
 
-    function updateAuthWarningBanner() {
-      const warn = document.getElementById('tg-auth-warning');
-      if (!warn) return;
-      if (!telegramId) {
-        warn.classList.remove('d-none');
-      } else {
-        warn.classList.add('d-none');
-      }
-    }
-
     function applyDetectedIdentity() {
       const liveTg = getWebApp();
       if (liveTg) {
@@ -1506,21 +1489,16 @@
         try { liveTg.expand(); } catch (_) {}
       }
       user = extractTelegramUserFromInitData();
-      const detectedId = getUserId();
-      if (detectedId && detectedId !== telegramId) {
-        telegramId = detectedId;
-      }
+      telegramId = getUserId();
       playerName = resolveDisplayName();
+
       const nameEl = document.getElementById('profile-name');
       const avatarEl = document.getElementById('profile-avatar');
       const idEl = document.getElementById('profile-id');
       if (nameEl) nameEl.textContent = playerName;
       if (avatarEl) avatarEl.textContent = (playerName.charAt(0) || 'P').toUpperCase();
-      if (idEl) idEl.textContent = telegramId || 'Not connected';
-      updateAuthWarningBanner();
-      if (telegramId) {
-        syncBalance();
-      }
+      if (idEl) idEl.textContent = telegramId;
+      syncBalance();
     }
 
     const DEPOSIT_METHODS = {
@@ -1541,10 +1519,6 @@
 
     function toggleDepositBox(show) {
       applyDetectedIdentity();
-      if (show && !telegramId) {
-        alert('Please open Play Bingo from the Telegram bot first so your deposit links to your Telegram account.');
-        return;
-      }
       const box = document.getElementById('simple-deposit-box');
       if (!box) return;
       box.classList.toggle('d-none', !show);
@@ -1576,11 +1550,6 @@
 
     function sendDepositForApproval() {
       applyDetectedIdentity();
-      if (!telegramId) {
-        alert('Telegram account not detected. Please open Play Bingo from the Telegram bot.');
-        return;
-      }
-
       const msgEl = document.getElementById('dep-msg');
       const amtEl = document.getElementById('dep-amt');
       const fullMessage = (msgEl.value || '').trim();
@@ -1945,10 +1914,7 @@
     }
 
     function syncBalance() {
-      if (!telegramId) {
-        updateAuthWarningBanner();
-        return;
-      }
+      if (!telegramId) telegramId = getUserId();
       const tgUsername = (user && user.username) ? user.username : '';
       const params = new URLSearchParams({
         action: 'get_balance',
@@ -2274,10 +2240,6 @@
 
     function joinSelectedTable() {
       applyDetectedIdentity();
-      if (!telegramId) {
-        alert('Telegram account not detected. Please open Play Bingo directly from your Telegram bot so your balance can be verified.');
-        return;
-      }
       if (selectedCartelaNumbers.length === 0) {
         alert('Please select at least 1 cartela before playing.');
         return;
@@ -2325,10 +2287,6 @@
 
     function requestWithdrawal() {
       applyDetectedIdentity();
-      if (!telegramId) {
-        alert('Telegram account not detected. Please open Play Bingo from your Telegram bot.');
-        return;
-      }
       const amount = prompt(`Enter amount to withdraw (Available: ${balance.toFixed(2)} ETB):`, '50');
       if (!amount) return;
       const amtNum = parseFloat(amount);
