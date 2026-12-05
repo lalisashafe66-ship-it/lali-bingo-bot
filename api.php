@@ -329,7 +329,7 @@ function hasWinningLine(array $board, array $calledSet): ?array {
         [0,1,2,3,4], [5,6,7,8,9], [10,11,12,13,14], [15,16,17,18,19], [20,21,22,23,24],
         [0,5,10,15,20], [1,6,11,16,21], [2,7,12,17,22], [3,8,13,18,23], [4,9,14,19,24],
         [0,6,12,18,24], [4,8,12,16,20],
-        [0,4,20,24], // 4 corners
+        [0,4,20,24],
     ];
 
     foreach ($lines as $line) {
@@ -354,7 +354,7 @@ function pickClosestLineWinner(PDO $pdo, array $entries, array $calledSet): ?arr
         [0,1,2,3,4], [5,6,7,8,9], [10,11,12,13,14], [15,16,17,18,19], [20,21,22,23,24],
         [0,5,10,15,20], [1,6,11,16,21], [2,7,12,17,22], [3,8,13,18,23], [4,9,14,19,24],
         [0,6,12,18,24], [4,8,12,16,20],
-        [0,4,20,24], // 4 corners
+        [0,4,20,24],
     ];
 
     $best = null;
@@ -496,7 +496,7 @@ function sendWinnerCongratulations(
     }
     $namesHeadline = implode(' &amp; ', $winnerNamesEscaped);
 
-    $summaryLine = "🎉 <b>Congratulations {$namesHeadline}!</b> You closed a line or 4 corners in Game <b>#{$safeGame}</b> and won <b>{$shareStr} ETB</b> (80% pool of {$poolStr} ETB; 20% commission)!";
+    $summaryLine = "🎉 <b>Congratulations {$namesHeadline}!</b> You closed a line or 4 corners in Game <b>#{$safeGame}</b> and won <b>{$shareStr} ETB</b> (80% Derash of {$poolStr} ETB; 20% commission)!";
 
     foreach ($winners as $w) {
         $tid = trim((string)($w['telegram_id'] ?? ''));
@@ -507,7 +507,7 @@ function sendWinnerCongratulations(
         $msg = "🏆 <b>BINGO CLOSED — CONGRATULATIONS!</b>\n\n"
              . "Congratulations, <b>{$pName}</b>! 🎉\n"
              . "You closed a winning line or 4 corners in Game <b>#{$safeGame}</b>!{$cartelaLine}\n"
-             . "• <b>Prize Awarded:</b> <b>+{$shareStr} ETB</b>";
+             . "• <b>Derash Prize Awarded:</b> <b>+{$shareStr} ETB</b>";
         sendTelegramMessage($token, $tid, $msg);
     }
 
@@ -531,7 +531,6 @@ function finalizeRoomWinners(PDO $pdo, array $room, array $winners): array {
         }
     }
 
-    // Enforce a single mandatory winner per round
     $deduped = [];
     $seenIds = [];
     foreach ($winners as $w) {
@@ -610,7 +609,6 @@ function finishRoomWithNoWinner(PDO $pdo, array $room): array {
     $roomId = (int)$room['id'];
     $gameLabel = (string)($room['game_code'] ?: $roomId);
 
-    // Never finish a room with players without declaring a winner
     $rpStmt = $pdo->prepare("SELECT telegram_id, first_name, player_number FROM room_players WHERE room_id = ? ORDER BY id ASC");
     $rpStmt->execute([$roomId]);
     $entries = $rpStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -762,8 +760,10 @@ function buildRoomPayload(PDO $pdo, array $room): array {
         $totalStakes += ($paid > 0) ? $paid : (float)$room['stake'];
     }
 
+    $totalStakes = round($totalStakes, 2);
     $playersCount = count($uniquePlayers);
     $derash = round($totalStakes * 0.80, 2);
+    $commission = round($totalStakes - $derash, 2);
 
     $now = time();
     $startsAt = (int)($room['starts_at'] ?? ($now + 15));
@@ -780,8 +780,11 @@ function buildRoomPayload(PDO $pdo, array $room): array {
         'lobby_seconds_left' => $lobbySecondsLeft,
         'round_seconds_left' => $roundSecondsLeft,
         'players_count'      => $playersCount,
+        'cartelas_count'     => count($takenCartelas),
         'taken_cartelas'     => array_values(array_unique($takenCartelas)),
+        'bet'                => $totalStakes,
         'derash'             => $derash,
+        'commission'         => $commission,
         'bonus'              => 0,
         'calls_count'        => count($called),
         'called_numbers'     => $called,
