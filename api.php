@@ -349,61 +349,6 @@ function hasWinningLine(array $board, array $calledSet): ?array {
     return null;
 }
 
-function pickClosestLineWinner(PDO $pdo, array $entries, array $calledSet): ?array {
-    $lines = [
-        [0,1,2,3,4], [5,6,7,8,9], [10,11,12,13,14], [15,16,17,18,19], [20,21,22,23,24],
-        [0,5,10,15,20], [1,6,11,16,21], [2,7,12,17,22], [3,8,13,18,23], [4,9,14,19,24],
-        [0,6,12,18,24], [4,8,12,16,20],
-        [0,4,20,24],
-    ];
-
-    $best = null;
-    $bestScore = -1;
-
-    foreach ($entries as $entry) {
-        $tid = (string)($entry['telegram_id'] ?? '');
-        $cn = max(1, (int)($entry['player_number'] ?? 1));
-        if ($tid === '') continue;
-
-        $board = generateCartelaBoard($cn);
-        foreach ($lines as $line) {
-            $hits = 0;
-            foreach ($line as $idx) {
-                if ($idx === 12 || isset($calledSet[(int)($board[$idx] ?? -1)])) {
-                    $hits++;
-                }
-            }
-            if ($hits > $bestScore) {
-                $bestScore = $hits;
-                $best = [
-                    'telegram_id'    => $tid,
-                    'name'           => resolvePlayerDisplayName($pdo, $tid, (string)($entry['first_name'] ?? '')),
-                    'cartela_number' => $cn,
-                    'board'          => $board,
-                    'winning_line'   => $line,
-                ];
-            }
-        }
-    }
-
-    if ($best === null && count($entries) > 0) {
-        $first = $entries[0];
-        $tid = (string)($first['telegram_id'] ?? '');
-        $cn = max(1, (int)($first['player_number'] ?? 1));
-        if ($tid !== '') {
-            $best = [
-                'telegram_id'    => $tid,
-                'name'           => resolvePlayerDisplayName($pdo, $tid, (string)($first['first_name'] ?? '')),
-                'cartela_number' => $cn,
-                'board'          => generateCartelaBoard($cn),
-                'winning_line'   => [0, 1, 2, 3, 4],
-            ];
-        }
-    }
-
-    return $best;
-}
-
 function resolvePlayerDisplayName(PDO $pdo, string $telegramId, string $roomFirstName = ''): string {
     $name = trim($roomFirstName);
     if ($name !== '' && strcasecmp($name, 'Player') !== 0) {
@@ -531,6 +476,7 @@ function finalizeRoomWinners(PDO $pdo, array $room, array $winners): array {
         }
     }
 
+    // Deduplicate by telegram_id and allow sharing ONLY up to 2 winners (1 = 100%, 2 = 50/50 split)
     $deduped = [];
     $seenIds = [];
     foreach ($winners as $w) {
@@ -541,7 +487,9 @@ function finalizeRoomWinners(PDO $pdo, array $room, array $winners): array {
         $seenIds[$tid] = true;
         $w['name'] = resolvePlayerDisplayName($pdo, $tid, (string)($w['name'] ?? ''));
         $deduped[] = $w;
-        break;
+        if (count($deduped) >= 2) {
+            break;
+        }
     }
 
     $stakesStmt = $pdo->prepare("SELECT COALESCE(SUM(stake_paid), 0) AS total_stakes, COUNT(*) AS entry_count FROM room_players WHERE room_id = ?");
@@ -609,19 +557,6 @@ function finishRoomWithNoWinner(PDO $pdo, array $room): array {
     $roomId = (int)$room['id'];
     $gameLabel = (string)($room['game_code'] ?: $roomId);
 
-    $rpStmt = $pdo->prepare("SELECT telegram_id, first_name, player_number FROM room_players WHERE room_id = ? ORDER BY id ASC");
-    $rpStmt->execute([$roomId]);
-    $entries = $rpStmt->fetchAll(PDO::FETCH_ASSOC);
-    if (count($entries) > 0) {
-        $called = json_decode($room['called_numbers_json'] ?? '[]', true);
-        if (!is_array($called)) $called = [];
-        $calledSet = array_flip(array_map('intval', $called));
-        $winner = pickClosestLineWinner($pdo, $entries, $calledSet);
-        if ($winner !== null) {
-            return finalizeRoomWinners($pdo, $room, [$winner]);
-        }
-    }
-
     resetAbortedTransaction($pdo);
     try {
         $pdo->prepare("UPDATE rooms SET status = 'finished', winners_json = '[]' WHERE id = ?")->execute([$roomId]);
@@ -636,21 +571,6 @@ function finishRoomWithNoWinner(PDO $pdo, array $room): array {
 
 function syncRoomLifecycle(PDO $pdo, array $room): array {
     if (($room['status'] ?? '') === 'finished') {
-        $existingWinners = json_decode($room['winners_json'] ?? '[]', true);
-        if (!is_array($existingWinners) || count($existingWinners) === 0) {
-            $rpStmt = $pdo->prepare("SELECT telegram_id, first_name, player_number FROM room_players WHERE room_id = ? ORDER BY id ASC");
-            $rpStmt->execute([$room['id']]);
-            $entries = $rpStmt->fetchAll(PDO::FETCH_ASSOC);
-            if (count($entries) > 0) {
-                $called = json_decode($room['called_numbers_json'] ?? '[]', true);
-                if (!is_array($called)) $called = [];
-                $winner = pickClosestLineWinner($pdo, $entries, array_flip(array_map('intval', $called)));
-                if ($winner !== null) {
-                    $room['status'] = 'active';
-                    return finalizeRoomWinners($pdo, $room, [$winner]);
-                }
-            }
-        }
         return $room;
     }
 
@@ -707,30 +627,33 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
             ->execute([json_encode($called), $room['id']]);
         $room['called_numbers_json'] = json_encode($called);
 
+        $matchedWinners = [];
+        $seenWinnerTids = [];
+
         foreach ($entries as $entry) {
             $tid = (string)($entry['telegram_id'] ?? '');
-            if ($tid === '') continue;
+            if ($tid === '' || isset($seenWinnerTids[$tid])) continue;
             $cn = max(1, (int)($entry['player_number'] ?? 1));
             $board = generateCartelaBoard($cn);
             $winLine = hasWinningLine($board, $calledSet);
             if ($winLine !== null) {
-                $displayName = resolvePlayerDisplayName($pdo, $tid, (string)($entry['first_name'] ?? ''));
-                $winner = [[
+                $seenWinnerTids[$tid] = true;
+                $matchedWinners[] = [
                     'telegram_id'    => $tid,
-                    'name'           => $displayName,
+                    'name'           => resolvePlayerDisplayName($pdo, $tid, (string)($entry['first_name'] ?? '')),
                     'cartela_number' => $cn,
                     'board'          => $board,
                     'winning_line'   => $winLine,
-                ]];
-                return finalizeRoomWinners($pdo, $room, $winner);
+                ];
             }
         }
 
+        if (count($matchedWinners) > 0) {
+            return finalizeRoomWinners($pdo, $room, array_slice($matchedWinners, 0, 2));
+        }
+
         if (count($called) >= 75) {
-            $fallbackWinner = pickClosestLineWinner($pdo, $entries, $calledSet);
-            if ($fallbackWinner !== null) {
-                return finalizeRoomWinners($pdo, $room, [$fallbackWinner]);
-            }
+            return finishRoomWithNoWinner($pdo, $room);
         }
     }
 
