@@ -990,7 +990,7 @@
   <section id="screen-game" class="container" style="padding-left:10px;padding-right:10px;">
     <h1 class="section-title">Choose a table</h1>
     <p class="section-sub">
-      Pick up to 3 cartelas. 15s countdown starts once held. 1 line wins 80% Derash (20% fee); single winner per round.
+      Pick up to 3 cartelas. 15s countdown starts once held. 1 line wins 80% Derash (20% fee); 2 closing together share.
     </p>
 
     <div class="onboarding-strip">
@@ -2027,31 +2027,41 @@
       const fallbackCartelaNum = (activePlayCartelas[0] && activePlayCartelas[0].number) || 1;
       const topNameEl = document.getElementById('winner-top-name');
       const banner = document.getElementById('winner-list-banner');
-      const validWinners = Array.isArray(winners) ? winners.slice(0, 1) : [];
-      const firstWinner = validWinners.length > 0 ? validWinners[0] : null;
-      const didIWin = Boolean(firstWinner && String(firstWinner.telegram_id) === String(telegramId));
 
-      if (firstWinner) {
-        const winnerDisplay = (firstWinner.name && firstWinner.name !== 'Player')
-          ? firstWinner.name
-          : (didIWin ? playerName : 'Player');
-        const prizeAmt = Number(firstWinner.prize ?? (roomObj && roomObj.derash) ?? 0).toFixed(2);
-        topNameEl.textContent = winnerDisplay;
+      // Allow sharing ONLY if up to 2 players closed together (1 = 100%, 2 = shared)
+      const validWinners = Array.isArray(winners) ? winners.slice(0, 2) : [];
+      const myWinnerEntry = validWinners.find(w => String(w.telegram_id) === String(telegramId)) || null;
+      const didIWin = Boolean(myWinnerEntry);
+
+      if (validWinners.length === 1) {
+        const w0 = validWinners[0];
+        const w0Name = (w0.name && w0.name !== 'Player')
+          ? w0.name
+          : (String(w0.telegram_id) === String(telegramId) ? playerName : 'Player');
+        const prizeAmt = Number(w0.prize ?? (roomObj && roomObj.derash) ?? 0).toFixed(2);
+        topNameEl.textContent = w0Name;
         banner.textContent = `Won ${prizeAmt} ETB (80% Derash)`;
+      } else if (validWinners.length === 2) {
+        const names = validWinners.map(w =>
+          (w.name && w.name !== 'Player') ? w.name : (String(w.telegram_id) === String(telegramId) ? playerName : 'Player')
+        );
+        const shareAmt = Number(validWinners[0].prize ?? (((roomObj && roomObj.derash) || 0) / 2)).toFixed(2);
+        topNameEl.textContent = `${names[0]} & ${names[1]}`;
+        banner.textContent = `Shared ${shareAmt} ETB each (2 Winners)`;
       } else {
-        const fallbackPrize = Number((roomObj && roomObj.derash) || currentDerash || 0).toFixed(2);
-        topNameEl.textContent = playerName;
-        banner.textContent = `Round Winner (${fallbackPrize} ETB Derash)`;
+        topNameEl.textContent = 'No Winner';
+        banner.textContent = 'Round Ended';
       }
 
-      const winBoard = (firstWinner && Array.isArray(firstWinner.board) && firstWinner.board.length === 25)
-        ? firstWinner.board
-        : generateDeterministicCard((firstWinner && firstWinner.cartela_number) || fallbackCartelaNum);
-      const winLineSet = new Set((firstWinner && Array.isArray(firstWinner.winning_line)) ? firstWinner.winning_line : []);
+      const displayWinner = myWinnerEntry || validWinners[0] || null;
+      const winBoard = (displayWinner && Array.isArray(displayWinner.board) && displayWinner.board.length === 25)
+        ? displayWinner.board
+        : generateDeterministicCard((displayWinner && displayWinner.cartela_number) || fallbackCartelaNum);
+      const winLineSet = new Set((displayWinner && Array.isArray(displayWinner.winning_line)) ? displayWinner.winning_line : []);
       const calledSet = new Set((roomObj && Array.isArray(roomObj.called_numbers)) ? roomObj.called_numbers : calledNumbers);
 
       document.getElementById('winner-board-title').textContent =
-        firstWinner ? `#${firstWinner.cartela_number}` : `#${fallbackCartelaNum}`;
+        displayWinner ? `#${displayWinner.cartela_number}` : `#${fallbackCartelaNum}`;
 
       const grid = document.getElementById('winner-board-grid');
       grid.innerHTML = '';
@@ -2067,11 +2077,12 @@
       });
 
       const playedLabel = activePlayCartelas.map(c => `#${c.number}`).join(', ') || `#${fallbackCartelaNum}`;
+      const myPrizeStr = Number((myWinnerEntry && myWinnerEntry.prize) || 0).toFixed(2);
       gameHistory.unshift({
         code: currentGameCode,
-        board: firstWinner ? `#${firstWinner.cartela_number}` : playedLabel,
+        board: displayWinner ? `#${displayWinner.cartela_number}` : playedLabel,
         won: didIWin,
-        status: didIWin ? `Won +${Number((firstWinner && firstWinner.prize) || 0).toFixed(2)} ETB` : 'Finished'
+        status: didIWin ? `Won +${myPrizeStr} ETB` : 'Finished'
       });
 
       document.getElementById('winner-modal').classList.remove('d-none');
