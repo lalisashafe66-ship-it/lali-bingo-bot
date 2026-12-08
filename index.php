@@ -1287,17 +1287,29 @@ try { tg.ready(); } catch (_) {}
 try { tg.expand(); } catch (_) {}
 }
 
+function normalizeUserId(raw) {
+const cleaned = String(raw || '').replace(/\D+/g, '').trim();
+return /^\d+$/.test(cleaned) ? cleaned : '';
+}
+
+function isGuestUserId(id) {
+return /^90\d+$/.test(String(id || ''));
+}
+
 function clearGuestIdIfRealExists(realId) {
-if (realId && !String(realId).startsWith('90')) {
+const norm = normalizeUserId(realId);
+if (norm && !isGuestUserId(norm)) {
 sessionStorage.removeItem('Smart_bingo_guest_id');
 localStorage.removeItem('Smart_bingo_guest_id');
 }
 }
 
 function getOrCreateFallbackPlayerId() {
-const existingGuest = sessionStorage.getItem('Smart_bingo_guest_id')
-|| localStorage.getItem('Smart_bingo_guest_id');
-if (existingGuest && /^\d+$/.test(existingGuest)) return existingGuest;
+const existingGuest = normalizeUserId(
+sessionStorage.getItem('Smart_bingo_guest_id')
+|| localStorage.getItem('Smart_bingo_guest_id')
+);
+if (existingGuest) return existingGuest;
 
 const randomSuffix = String(Math.floor(10000000 + Math.random() * 89999999));
 const fallbackId = '90' + randomSuffix;
@@ -1332,7 +1344,7 @@ return null;
 function getUserId() {
 const u = extractTelegramUserFromInitData();
 if (u && u.id) {
-const id = String(u.id).replace(/\D+/g, '');
+const id = normalizeUserId(u.id);
 if (id) {
 clearGuestIdIfRealExists(id);
 sessionStorage.setItem('Smart_bingo_tg_id', id);
@@ -1344,7 +1356,7 @@ return id;
 const p = new URLSearchParams(window.location.search);
 for (const key of ['telegram_id', 'tg_id', 'user_id', 'id']) {
 if (p.has(key)) {
-const id = String(p.get(key) || '').replace(/\D+/g, '');
+const id = normalizeUserId(p.get(key));
 if (id) {
 clearGuestIdIfRealExists(id);
 sessionStorage.setItem('Smart_bingo_tg_id', id);
@@ -1354,9 +1366,11 @@ return id;
 }
 }
 
-const savedReal = sessionStorage.getItem('Smart_bingo_tg_id')
-|| localStorage.getItem('Smart_bingo_saved_tg_id');
-if (savedReal && !String(savedReal).startsWith('90')) {
+const savedReal = normalizeUserId(
+sessionStorage.getItem('Smart_bingo_tg_id')
+|| localStorage.getItem('Smart_bingo_saved_tg_id')
+);
+if (savedReal && !isGuestUserId(savedReal)) {
 clearGuestIdIfRealExists(savedReal);
 return savedReal;
 }
@@ -1390,6 +1404,39 @@ let telegramId = getUserId();
 const referrerId = getReferrerId();
 let user = extractTelegramUserFromInitData();
 let playerName = resolveDisplayName();
+
+function renderProfileIdentity() {
+const nameEl = document.getElementById('profile-name');
+const avatarEl = document.getElementById('profile-avatar');
+const idEl = document.getElementById('profile-id');
+if (nameEl) nameEl.textContent = playerName;
+if (avatarEl) avatarEl.textContent = (playerName.charAt(0) || 'P').toUpperCase();
+if (idEl) idEl.textContent = telegramId || '--';
+}
+
+function setCanonicalUserId(candidateId) {
+const norm = normalizeUserId(candidateId);
+if (!norm) return telegramId;
+// Do not overwrite a real Telegram ID with a guest ID
+if (!isGuestUserId(telegramId) && isGuestUserId(norm)) {
+return telegramId;
+}
+const changed = norm !== telegramId;
+telegramId = norm;
+if (!isGuestUserId(norm)) {
+clearGuestIdIfRealExists(norm);
+sessionStorage.setItem('Smart_bingo_tg_id', norm);
+localStorage.setItem('Smart_bingo_saved_tg_id', norm);
+} else {
+sessionStorage.setItem('Smart_bingo_guest_id', norm);
+localStorage.setItem('Smart_bingo_guest_id', norm);
+}
+if (changed) {
+balanceSyncSeq++;
+}
+renderProfileIdentity();
+return telegramId;
+}
 
 let balance = 0.00;
 let balanceSyncSeq = 0;
@@ -1477,14 +1524,17 @@ label.style.color = autoMode ? '#4ade80' : '#ff8c00';
 }
 
 function refreshCurrentGameState() {
+const activeId = applyDetectedIdentity(false);
 syncBalance();
 if (currentRoomId) {
-fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
+fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(activeId)}&_t=${Date.now()}`, {
 cache: 'no-store'
 })
 .then(r => r.json())
 .then(data => {
+if (data.telegram_id && String(data.telegram_id) !== String(activeId)) return;
 if (data.player_balance !== undefined && data.player_balance !== null) {
+balanceSyncSeq++;
 updateBalanceUI(data.player_balance);
 }
 if (!data.success || !data.room) return;
@@ -1502,23 +1552,21 @@ pollSetupRoomStatus();
 }
 }
 
-function applyDetectedIdentity() {
+function applyDetectedIdentity(shouldSyncBalance = true) {
 const liveTg = getWebApp();
 if (liveTg) {
 try { liveTg.ready(); } catch (_) {}
 try { liveTg.expand(); } catch (_) {}
 }
 user = extractTelegramUserFromInitData();
-telegramId = getUserId();
+const detectedId = getUserId();
+setCanonicalUserId(detectedId);
 playerName = resolveDisplayName();
-
-const nameEl = document.getElementById('profile-name');
-const avatarEl = document.getElementById('profile-avatar');
-const idEl = document.getElementById('profile-id');
-if (nameEl) nameEl.textContent = playerName;
-if (avatarEl) avatarEl.textContent = (playerName.charAt(0) || 'P').toUpperCase();
-if (idEl) idEl.textContent = telegramId;
+renderProfileIdentity();
+if (shouldSyncBalance) {
 syncBalance();
+}
+return telegramId;
 }
 
 const DEPOSIT_METHODS = {
@@ -1538,7 +1586,7 @@ hint: 'Copy CBE account number, transfer (min 10 ETB), then paste message below 
 let currentDepositMethod = 'telebirr';
 
 function toggleDepositBox(show) {
-applyDetectedIdentity();
+applyDetectedIdentity(false);
 const box = document.getElementById('simple-deposit-box');
 if (!box) return;
 box.classList.toggle('d-none', !show);
@@ -1569,7 +1617,7 @@ prompt('Copy account number:', num);
 }
 
 function sendDepositForApproval() {
-applyDetectedIdentity();
+const activeId = applyDetectedIdentity(false);
 const msgEl = document.getElementById('dep-msg');
 const amtEl = document.getElementById('dep-amt');
 const fullMessage = (msgEl.value || '').trim();
@@ -1595,7 +1643,7 @@ return;
 }
 
 const payload = {
-telegram_id: telegramId,
+telegram_id: activeId,
 first_name: playerName,
 method: currentDepositMethod,
 amount: amount.toFixed(2),
@@ -1610,6 +1658,7 @@ body: JSON.stringify(payload)
 .then(r => r.json())
 .then(data => {
 if (data.success) {
+if (data.telegram_id) setCanonicalUserId(data.telegram_id);
 alert(data.message || 'Sent for approval!');
 msgEl.value = '';
 amtEl.value = '';
@@ -1827,7 +1876,7 @@ if (tabEl) tabEl.classList.add('active');
 showOnlyScreen(tab);
 if (tab === 'game') { buildCartelaPickerGrid(); pollSetupRoomStatus(); }
 else if (tab === 'history') { renderHistory(); }
-syncBalance();
+applyDetectedIdentity(true);
 }
 
 function renderHistory() {
@@ -1938,12 +1987,13 @@ if (walWithEl) walWithEl.textContent = formatted;
 }
 
 function syncBalance() {
-if (!telegramId) telegramId = getUserId();
+const requestId = setCanonicalUserId(getUserId());
+if (!requestId) return;
 const seq = ++balanceSyncSeq;
 const tgUsername = (user && user.username) ? user.username : '';
 const params = new URLSearchParams({
 action: 'get_balance',
-telegram_id: telegramId,
+telegram_id: requestId,
 first_name: playerName,
 username: tgUsername,
 _t: String(Date.now())
@@ -1956,7 +2006,11 @@ cache: 'no-store'
 })
 .then(r => r.json())
 .then(d => {
-if (seq !== balanceSyncSeq) return;
+if (seq !== balanceSyncSeq || requestId !== telegramId) return;
+if (d.telegram_id) {
+const resolvedId = setCanonicalUserId(d.telegram_id);
+if (resolvedId !== requestId) return;
+}
 if (d.success && d.balance !== undefined) {
 updateBalanceUI(d.balance);
 }
@@ -2073,7 +2127,7 @@ topNameEl.textContent = w0Name;
 banner.textContent = `Won ${prizeAmt} ETB (80% Derash)`;
 } else if (validWinners.length === 2) {
 const names = validWinners.map(w =>
-(w.name && w.name !== 'Player') ? w.name : (String(w.telegram_id) === String(telegramId) ? playerName : 'Player')
+(w.name && w.name !== 'Player') ? w0.name : (String(w.telegram_id) === String(telegramId) ? playerName : 'Player')
 );
 const shareAmt = Number(validWinners[0].prize ?? (((roomObj && roomObj.derash) || 0) / 2)).toFixed(2);
 topNameEl.textContent = `${names[0]} & ${names[1]}`;
@@ -2187,11 +2241,17 @@ currentRoomId = roomId;
 
 const tick = () => {
 if (!currentRoomId) return;
-fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
+const activeId = applyDetectedIdentity(false);
+fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(activeId)}&_t=${Date.now()}`, {
 cache: 'no-store'
 })
 .then(r => r.json())
 .then(data => {
+if (activeId !== telegramId) return;
+if (data.telegram_id) {
+const resolvedId = setCanonicalUserId(data.telegram_id);
+if (resolvedId !== activeId) return;
+}
 if (data.player_balance !== undefined && data.player_balance !== null) {
 balanceSyncSeq++;
 updateBalanceUI(data.player_balance);
@@ -2233,11 +2293,17 @@ if (currentRoomId) return;
 const gameSec = document.getElementById('screen-game');
 if (!gameSec || gameSec.classList.contains('d-none')) return;
 
-fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
+const activeId = applyDetectedIdentity(false);
+fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(activeId)}&_t=${Date.now()}`, {
 cache: 'no-store'
 })
 .then(r => r.json())
 .then(data => {
+if (activeId !== telegramId) return;
+if (data.telegram_id) {
+const resolvedId = setCanonicalUserId(data.telegram_id);
+if (resolvedId !== activeId) return;
+}
 if (data.player_balance !== undefined && data.player_balance !== null) {
 balanceSyncSeq++;
 updateBalanceUI(data.player_balance);
@@ -2267,11 +2333,17 @@ renderWaitActiveScreen(room, noticeMsg || 'Please wait until this game ends; you
 stopRoomPolling();
 roomPollInterval = setInterval(() => {
 if (!currentRoomId) return;
-fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(room.room_id)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
+const activeId = applyDetectedIdentity(false);
+fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(room.room_id)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(activeId)}&_t=${Date.now()}`, {
 cache: 'no-store'
 })
 .then(r => r.json())
 .then(data => {
+if (activeId !== telegramId) return;
+if (data.telegram_id) {
+const resolvedId = setCanonicalUserId(data.telegram_id);
+if (resolvedId !== activeId) return;
+}
 if (data.player_balance !== undefined && data.player_balance !== null) {
 balanceSyncSeq++;
 updateBalanceUI(data.player_balance);
@@ -2291,7 +2363,7 @@ leaveToSetup();
 }
 
 function joinSelectedTable() {
-applyDetectedIdentity();
+const activeId = applyDetectedIdentity(false);
 if (selectedCartelaNumbers.length === 0) {
 alert('Please select at least 1 cartela before playing.');
 return;
@@ -2300,7 +2372,7 @@ return;
 const tgUsername = (user && user.username) ? user.username : '';
 const formData = new FormData();
 formData.append('action', 'join_room');
-formData.append('telegram_id', telegramId);
+formData.append('telegram_id', activeId);
 formData.append('first_name', playerName);
 formData.append('username', tgUsername);
 formData.append('stake', selectedStake);
@@ -2310,6 +2382,7 @@ if (referrerId) formData.append('referrer_id', referrerId);
 fetch('api.php', { method: 'POST', body: formData })
 .then(r => r.json())
 .then(data => {
+if (data.telegram_id) setCanonicalUserId(data.telegram_id);
 if (data.already_started && data.room) {
 startWaitForActiveGame(data.room, data.error || 'Please wait until this game ends; you will start in the next round.');
 return;
@@ -2343,7 +2416,7 @@ startRoomPolling(data.room_id);
 }
 
 function requestWithdrawal() {
-applyDetectedIdentity();
+const activeId = applyDetectedIdentity(false);
 const amount = prompt(`Enter amount to withdraw (Available: ${balance.toFixed(2)} ETB):`, '50');
 if (!amount) return;
 const amtNum = parseFloat(amount);
@@ -2356,7 +2429,7 @@ if (!account || !account.trim()) return;
 
 const formData = new FormData();
 formData.append('action', 'request_withdrawal');
-formData.append('telegram_id', telegramId);
+formData.append('telegram_id', activeId);
 formData.append('amount', amtNum);
 formData.append('method', method);
 formData.append('account', account.trim());
@@ -2365,6 +2438,7 @@ fetch('api.php', { method: 'POST', body: formData })
 .then(r => r.json())
 .then(data => {
 if (data.success) {
+if (data.telegram_id) setCanonicalUserId(data.telegram_id);
 balanceSyncSeq++;
 updateBalanceUI(data.new_balance);
 alert(data.message || 'Withdrawal requested!');
@@ -2376,8 +2450,8 @@ alert(data.error || 'Withdrawal failed.');
 }
 
 function shareInviteLink() {
-applyDetectedIdentity();
-const refPart = telegramId ? `?start=ref_${encodeURIComponent(telegramId)}` : '';
+const activeId = applyDetectedIdentity(false);
+const refPart = activeId ? `?start=ref_${encodeURIComponent(activeId)}` : '';
 const link = `https://t.me/SmartBingoHub_bot${refPart}`;
 if (navigator.clipboard && navigator.clipboard.writeText) {
 navigator.clipboard.writeText(link).then(() => alert(`Invite link copied!\n\n${link}`)).catch(() => prompt('Copy link:', link));
@@ -2386,18 +2460,17 @@ prompt('Copy link:', link);
 }
 }
 
-applyDetectedIdentity();
+applyDetectedIdentity(false);
 const activeTg = getWebApp();
 if (activeTg && typeof activeTg.onEvent === 'function') {
-activeTg.onEvent('viewportChanged', applyDetectedIdentity);
-activeTg.onEvent('themeChanged', applyDetectedIdentity);
+activeTg.onEvent('viewportChanged', () => applyDetectedIdentity(true));
+activeTg.onEvent('themeChanged', () => applyDetectedIdentity(true));
 }
-setTimeout(applyDetectedIdentity, 350);
-setTimeout(applyDetectedIdentity, 1000);
+setTimeout(() => applyDetectedIdentity(true), 350);
+setTimeout(() => applyDetectedIdentity(true), 1000);
 setInterval(syncBalance, 5000);
 window.addEventListener('focus', () => {
-applyDetectedIdentity();
-syncBalance();
+applyDetectedIdentity(true);
 });
 
 buildCartelaPickerGrid();
