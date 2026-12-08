@@ -219,7 +219,6 @@ if (is_array($update) && isset($update['callback_query'])) {
     exit;
 }
 
-// Direct POST/GET test mode: ?tx_id=6
 $txId = (int)($_POST['tx_id'] ?? $_GET['tx_id'] ?? 0);
 if ($txId > 0) {
     try {
