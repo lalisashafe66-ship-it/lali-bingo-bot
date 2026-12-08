@@ -1392,6 +1392,7 @@ let user = extractTelegramUserFromInitData();
 let playerName = resolveDisplayName();
 
 let balance = 0.00;
+let balanceSyncSeq = 0;
 let selectedStake = 10;
 let selectedCartelaNumbers = [];
 let lastJoinedCartelas = [];
@@ -1925,15 +1926,20 @@ playCalledNumberFallbackTone(letter, number);
 }
 
 function updateBalanceUI(newBal) {
-balance = parseFloat(newBal) || 0.00;
+const parsed = Number(newBal);
+balance = Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : 0.00;
 const formatted = `${balance.toFixed(2)} ETB`;
-document.getElementById('balance-display').textContent = formatted;
-document.getElementById('wallet-balance').textContent = formatted;
-document.getElementById('wallet-withdrawable').textContent = formatted;
+const balEl = document.getElementById('balance-display');
+const walBalEl = document.getElementById('wallet-balance');
+const walWithEl = document.getElementById('wallet-withdrawable');
+if (balEl) balEl.textContent = formatted;
+if (walBalEl) walBalEl.textContent = formatted;
+if (walWithEl) walWithEl.textContent = formatted;
 }
 
 function syncBalance() {
 if (!telegramId) telegramId = getUserId();
+const seq = ++balanceSyncSeq;
 const tgUsername = (user && user.username) ? user.username : '';
 const params = new URLSearchParams({
 action: 'get_balance',
@@ -1950,6 +1956,7 @@ cache: 'no-store'
 })
 .then(r => r.json())
 .then(d => {
+if (seq !== balanceSyncSeq) return;
 if (d.success && d.balance !== undefined) {
 updateBalanceUI(d.balance);
 }
@@ -2186,6 +2193,7 @@ cache: 'no-store'
 .then(r => r.json())
 .then(data => {
 if (data.player_balance !== undefined && data.player_balance !== null) {
+balanceSyncSeq++;
 updateBalanceUI(data.player_balance);
 }
 if (!data.success || !data.room) return;
@@ -2231,6 +2239,7 @@ cache: 'no-store'
 .then(r => r.json())
 .then(data => {
 if (data.player_balance !== undefined && data.player_balance !== null) {
+balanceSyncSeq++;
 updateBalanceUI(data.player_balance);
 }
 if (!data.success) return;
@@ -2264,6 +2273,7 @@ cache: 'no-store'
 .then(r => r.json())
 .then(data => {
 if (data.player_balance !== undefined && data.player_balance !== null) {
+balanceSyncSeq++;
 updateBalanceUI(data.player_balance);
 }
 if (!data.success || !data.room) {
@@ -2318,7 +2328,12 @@ return;
 }
 
 lastJoinedCartelas = [...selectedCartelaNumbers];
-if (data.new_balance !== undefined) updateBalanceUI(data.new_balance);
+if (data.new_balance !== undefined && data.new_balance !== null) {
+balanceSyncSeq++;
+updateBalanceUI(data.new_balance);
+} else {
+syncBalance();
+}
 initActivePlayCartelas(selectedCartelaNumbers);
 lastAnnouncedNumber = null;
 winnerModalShownForRoom = null;
@@ -2350,6 +2365,7 @@ fetch('api.php', { method: 'POST', body: formData })
 .then(r => r.json())
 .then(data => {
 if (data.success) {
+balanceSyncSeq++;
 updateBalanceUI(data.new_balance);
 alert(data.message || 'Withdrawal requested!');
 } else {
