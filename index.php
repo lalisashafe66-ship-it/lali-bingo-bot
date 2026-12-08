@@ -1393,6 +1393,7 @@
     let gameHistory = [];
     let soundEnabled = true;
     let audioCtx = null;
+    let isJoiningTable = false;
 
     function updateHudMenu(room) {
       const hud = document.getElementById('shared-game-hud');
@@ -2028,7 +2029,6 @@
       const topNameEl = document.getElementById('winner-top-name');
       const banner = document.getElementById('winner-list-banner');
 
-      // Allow sharing ONLY if up to 2 players closed together (1 = 100%, 2 = shared)
       const validWinners = Array.isArray(winners) ? winners.slice(0, 2) : [];
       const myWinnerEntry = validWinners.find(w => String(w.telegram_id) === String(telegramId)) || null;
       const didIWin = Boolean(myWinnerEntry);
@@ -2250,11 +2250,17 @@
     }
 
     function joinSelectedTable() {
+      if (isJoiningTable) return;
       applyDetectedIdentity();
+
       if (selectedCartelaNumbers.length === 0) {
         alert('Please select at least 1 cartela before playing.');
         return;
       }
+
+      const playBtn = document.getElementById('play-btn');
+      isJoiningTable = true;
+      if (playBtn) playBtn.disabled = true;
 
       const tgUsername = (user && user.username) ? user.username : '';
       const formData = new FormData();
@@ -2266,8 +2272,20 @@
       formData.append('cartela_numbers', selectedCartelaNumbers.join(','));
       if (referrerId) formData.append('referrer_id', referrerId);
 
-      fetch('api.php', { method: 'POST', body: formData })
-        .then(r => r.json())
+      fetch('api.php', { method: 'POST', body: formData, cache: 'no-store' })
+        .then(async (r) => {
+          const text = await r.text();
+          let data = null;
+          try {
+            data = JSON.parse(text);
+          } catch (_) {
+            throw new Error(`Server returned non-JSON (HTTP ${r.status}): ${text.slice(0, 120)}`);
+          }
+          if (!r.ok && (!data || !data.error)) {
+            throw new Error(`HTTP ${r.status} while joining table.`);
+          }
+          return data;
+        })
         .then(data => {
           if (data.already_started && data.room) {
             startWaitForActiveGame(data.room, data.error || 'Please wait until this game ends; you will start in the next round.');
@@ -2293,7 +2311,13 @@
           winnerModalShownForRoom = null;
           startRoomPolling(data.room_id);
         })
-        .catch(() => alert('Network error while joining table.'));
+        .catch(err => {
+          alert(err && err.message ? err.message : 'Network error while joining table.');
+        })
+        .finally(() => {
+          isJoiningTable = false;
+          if (playBtn) playBtn.disabled = false;
+        });
     }
 
     function requestWithdrawal() {
