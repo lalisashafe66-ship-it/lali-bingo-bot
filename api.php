@@ -787,6 +787,17 @@ if ($action === 'get_balance') {
 elseif ($action === 'get_room_state') {
     $roomId = (int)($_GET['room_id'] ?? $_POST['room_id'] ?? 0);
     $stake = (float)($_GET['stake'] ?? $_POST['stake'] ?? 0);
+    $telegramId = trim((string)($_GET['telegram_id'] ?? $_POST['telegram_id'] ?? ''));
+
+    $playerBalance = null;
+    if ($telegramId !== '' && $telegramId !== 'undefined' && $telegramId !== 'null') {
+        $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
+        $balStmt->execute([$telegramId]);
+        $balVal = $balStmt->fetchColumn();
+        if ($balVal !== false && $balVal !== null) {
+            $playerBalance = round((float)$balVal, 2);
+        }
+    }
 
     if ($roomId > 0) {
         $stmt = $pdo->prepare("SELECT * FROM rooms WHERE id = ?");
@@ -811,12 +822,20 @@ elseif ($action === 'get_room_state') {
     }
 
     if (!$room) {
-        echo json_encode(['success' => true, 'room' => null]);
+        echo json_encode([
+            'success' => true,
+            'room' => null,
+            'player_balance' => $playerBalance,
+        ]);
         exit;
     }
 
     $payload = buildRoomPayload($pdo, $room);
-    echo json_encode(['success' => true, 'room' => $payload]);
+    echo json_encode([
+        'success' => true,
+        'room' => $payload,
+        'player_balance' => $playerBalance,
+    ]);
 }
 elseif ($action === 'join_room') {
     $telegramId = trim((string)($_POST['telegram_id'] ?? ''));
