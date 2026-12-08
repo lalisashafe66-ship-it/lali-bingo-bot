@@ -623,9 +623,15 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
         $called = array_slice($pool, 0, $targetCalls);
         $calledSet = array_flip(array_map('intval', $called));
 
-        $pdo->prepare("UPDATE rooms SET called_numbers_json = ? WHERE id = ?")
-            ->execute([json_encode($called), $room['id']]);
-        $room['called_numbers_json'] = json_encode($called);
+        $prevCalled = json_decode($room['called_numbers_json'] ?? '[]', true);
+        $prevCount = is_array($prevCalled) ? count($prevCalled) : 0;
+
+        if (count($called) !== $prevCount) {
+            $encodedCalled = json_encode($called);
+            $pdo->prepare("UPDATE rooms SET called_numbers_json = ? WHERE id = ?")
+                ->execute([$encodedCalled, $room['id']]);
+            $room['called_numbers_json'] = $encodedCalled;
+        }
 
         $matchedWinners = [];
         $seenWinnerTids = [];
@@ -973,6 +979,7 @@ elseif ($action === 'join_room') {
             $pdo->commit();
         } catch (Throwable $txErr) {
             resetAbortedTransaction($pdo);
+            error_log("join_room tx [{$stepTag}]: " . $txErr->getMessage());
             echo json_encode([
                 'success' => false,
                 'error'   => "Transaction error [{$stepTag}]: " . $txErr->getMessage(),
@@ -998,6 +1005,7 @@ elseif ($action === 'join_room') {
         ]);
     } catch (Throwable $e) {
         resetAbortedTransaction($pdo);
+        error_log("join_room [{$stepTag}]: " . $e->getMessage());
         echo json_encode(['success' => false, 'error' => "Transaction error [{$stepTag}]: " . $e->getMessage()]);
     }
 }
