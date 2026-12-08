@@ -698,6 +698,7 @@
       font-weight: 800;
       font-size: 0.76rem;
       line-height: 1;
+      cursor: pointer;
     }
 
     .bingo-cell.free,
@@ -1288,14 +1289,14 @@
     }
 
     function getOrCreateFallbackPlayerId() {
-      const existing = sessionStorage.getItem('Smart_bingo_tg_id')
-        || localStorage.getItem('Smart_bingo_saved_tg_id');
+      const existing = sessionStorage.getItem('Smart_bingo_guest_id')
+        || localStorage.getItem('Smart_bingo_guest_id');
       if (existing) return existing;
 
       const randomSuffix = String(Math.floor(10000000 + Math.random() * 89999999));
       const fallbackId = '90' + randomSuffix;
-      sessionStorage.setItem('Smart_bingo_tg_id', fallbackId);
-      localStorage.setItem('Smart_bingo_saved_tg_id', fallbackId);
+      sessionStorage.setItem('Smart_bingo_guest_id', fallbackId);
+      localStorage.setItem('Smart_bingo_guest_id', fallbackId);
       return fallbackId;
     }
 
@@ -1327,8 +1328,11 @@
       if (u && u.id) {
         const id = String(u.id).replace(/\D+/g, '');
         if (id) {
+          sessionStorage.removeItem('Smart_bingo_guest_id');
+          localStorage.removeItem('Smart_bingo_guest_id');
+          localStorage.removeItem('Smart_bingo_saved_tg_id');
           sessionStorage.setItem('Smart_bingo_tg_id', id);
-          localStorage.setItem('Smart_bingo_saved_tg_id', id);
+          localStorage.setItem('Smart_bingo_tg_id', id);
           return id;
         }
       }
@@ -1338,14 +1342,24 @@
         if (p.has(key)) {
           const id = String(p.get(key) || '').replace(/\D+/g, '');
           if (id) {
+            sessionStorage.removeItem('Smart_bingo_guest_id');
+            localStorage.removeItem('Smart_bingo_guest_id');
             sessionStorage.setItem('Smart_bingo_tg_id', id);
-            localStorage.setItem('Smart_bingo_saved_tg_id', id);
+            localStorage.setItem('Smart_bingo_tg_id', id);
             return id;
           }
         }
       }
 
-      return getOrCreateFallbackPlayerId();
+      const cachedReal = sessionStorage.getItem('Smart_bingo_tg_id') || localStorage.getItem('Smart_bingo_tg_id');
+      if (cachedReal) return cachedReal;
+
+      // Only use a 90... guest ID when opened outside Telegram WebApp
+      if (!getWebApp()) {
+        return getOrCreateFallbackPlayerId();
+      }
+
+      return '';
     }
 
     function getReferrerId() {
@@ -1490,7 +1504,8 @@
         try { liveTg.expand(); } catch (_) {}
       }
       user = extractTelegramUserFromInitData();
-      telegramId = getUserId();
+      const nextId = getUserId();
+      if (nextId) telegramId = nextId;
       playerName = resolveDisplayName();
 
       const nameEl = document.getElementById('profile-name');
@@ -1498,8 +1513,8 @@
       const idEl = document.getElementById('profile-id');
       if (nameEl) nameEl.textContent = playerName;
       if (avatarEl) avatarEl.textContent = (playerName.charAt(0) || 'P').toUpperCase();
-      if (idEl) idEl.textContent = telegramId;
-      syncBalance();
+      if (idEl) idEl.textContent = telegramId || 'Connecting...';
+      if (telegramId) syncBalance();
     }
 
     const DEPOSIT_METHODS = {
@@ -1551,6 +1566,10 @@
 
     function sendDepositForApproval() {
       applyDetectedIdentity();
+      if (!telegramId) {
+        alert('Still loading your Telegram ID. Please wait a second and try again.');
+        return;
+      }
       const msgEl = document.getElementById('dep-msg');
       const amtEl = document.getElementById('dep-amt');
       const fullMessage = (msgEl.value || '').trim();
@@ -1671,6 +1690,16 @@
           marked: m
         };
       });
+    }
+
+    function toggleCellMark(cartelaNum, idx) {
+      if (idx === 12) return;
+      const card = activePlayCartelas.find(c => c.number === cartelaNum);
+      if (!card) return;
+      const val = Number(card.board[idx]);
+      if (!calledNumbers.includes(val)) return;
+      card.marked[idx] = !card.marked[idx];
+      renderAllPlayroomCartelas();
     }
 
     function updateCountdownRing(ringId, secs, maxSecs = 15) {
@@ -1916,6 +1945,7 @@
 
     function syncBalance() {
       if (!telegramId) telegramId = getUserId();
+      if (!telegramId) return;
       const tgUsername = (user && user.username) ? user.username : '';
       const params = new URLSearchParams({
         action: 'get_balance',
@@ -1990,7 +2020,8 @@
           const isHintCell = !isFree && !isMarked && !isWinCell && calledSet.has(num);
           const cls = 'bingo-cell' +
             (isWinCell ? ' win-highlight' : (isFree ? ' free' : (isMarked ? ' marked' : (isHintCell ? ' hint-ready' : ''))));
-          return `<div class="${cls}">${isFree ? '★' : num}</div>`;
+          const clickAttr = (!isFree && calledSet.has(num)) ? ` onclick="toggleCellMark(${item.number}, ${idx})"` : '';
+          return `<div class="${cls}"${clickAttr}>${isFree ? '★' : num}</div>`;
         }).join('');
 
         return `
@@ -2253,6 +2284,11 @@
       if (isJoiningTable) return;
       applyDetectedIdentity();
 
+      if (!telegramId) {
+        alert('Still loading your Telegram ID. Please wait a second and try again.');
+        return;
+      }
+
       if (selectedCartelaNumbers.length === 0) {
         alert('Please select at least 1 cartela before playing.');
         return;
@@ -2322,6 +2358,10 @@
 
     function requestWithdrawal() {
       applyDetectedIdentity();
+      if (!telegramId) {
+        alert('Still loading your Telegram ID. Please wait a second and try again.');
+        return;
+      }
       const amount = prompt(`Enter amount to withdraw (Available: ${balance.toFixed(2)} ETB):`, '50');
       if (!amount) return;
       const amtNum = parseFloat(amount);
