@@ -6,8 +6,7 @@ header('Content-Type: application/json');
 
 require_once __DIR__ . '/db.php';
 
-$botToken = trim((string)(getenv('BOT_TOKEN') ?: getenv('TELEGRAM_BOT_TOKEN') ?: ''));
-$appUrl   = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/');
+$botToken = trim((string)(getenv('BOT_TOKEN') ?: getenv('TELEGRAM_BOT_TOKEN') ?: ''));$appUrl   = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/');
 
 if ($botToken === '') {
     http_response_code(500);
@@ -24,7 +23,7 @@ if (!is_array($update)) {
     exit;
 }
 
-function sendTelegramMessage(string $botToken, int|string $chatId, string $text, ?array $replyMarkup = null): void
+function sendTelegramMessage(string $botToken, int\vert{}string$chatId, string $text, ?array $replyMarkup = null): void
 {
     $payload = [
         'chat_id'    => $chatId,
@@ -54,8 +53,7 @@ try {
     $pdo = getBingoPdo();
     $isPgsql = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) === 'pgsql';
 
-    if ($isPgsql) {
-        $pdo->exec("CREATE TABLE IF NOT EXISTS users (
+    if ($isPgsql) {$pdo->exec("CREATE TABLE IF NOT EXISTS users (
             id SERIAL PRIMARY KEY,
             telegram_id TEXT UNIQUE,
             first_name TEXT,
@@ -74,39 +72,45 @@ try {
         )");
     }
 
-    $message = $update['message'] ?? null;
+    $message =$update['message'] ?? null;
     if (is_array($message)) {
-        $chatId    = $message['chat']['id'] ?? null;
-        $from      = $message['from'] ?? [];
-        $userId    = isset($from['id']) ? (string)$from['id'] : null;
-        $firstName = (string)($from['first_name'] ?? 'Player');
-        $username  = (string)($from['username'] ?? '');
+        $chatId    =$message['chat']['id'] ?? null;
+        $from      = $message['from'] ?? [];$userId    = isset($from['id']) ? preg_replace('/\D+/', '', (string)$from['id']) : null;
+        $firstName = trim((string)($from['first_name'] ?? 'Player'));
+        if ($firstName === '') {$firstName = 'Player';
+        }
+        $username  = trim((string)($from['username'] ?? ''));
         $text      = trim((string)($message['text'] ?? ''));
 
-        if ($userId !== null) {
-            $stmt = $pdo->prepare("
+        if ($userId !== null &&$userId !== '') {
+            $stmt =$pdo->prepare("
                 INSERT INTO users (telegram_id, first_name, username)
                 VALUES (?, ?, ?)
                 ON CONFLICT(telegram_id) DO UPDATE SET
                     first_name = EXCLUDED.first_name,
                     username = EXCLUDED.username
             ");
-            $stmt->execute([$userId, $firstName, $username]);
+            $stmt->execute([$userId, $firstName,$username]);
         }
 
-        if ($chatId !== null && ($text === '/start' || str_starts_with($text, '/start '))) {
+        if ($chatId !== null && ($text === '/start' \vert{}\vert{} str_starts_with($text, '/start '))) {
+            $queryParams = ['first_name' =>$firstName];
+            if ($userId !== null &&$userId !== '') {
+                $queryParams['telegram_id'] =$userId;
+            }
+            $webAppUrl = $appUrl . '/index.php?' . http_build_query($queryParams);
+
             $keyboard = [
                 'inline_keyboard' => [[
                     [
                         'text'    => '🎮 Play Smart Bingo',
-                        'web_app' => ['url' => $appUrl . '/index.php'],
+                        'web_app' => ['url' => $webAppUrl],
                     ],
                 ]],
             ];
 
             sendTelegramMessage(
-                $botToken,
-                $chatId,
+                $botToken,$chatId,
                 "Welcome to *Smart Bingo*, {$firstName}!\n\nTap the button below to launch the game.",
                 $keyboard
             );
@@ -116,8 +120,7 @@ try {
     http_response_code(200);
     echo json_encode(['ok' => true]);
 } catch (Throwable $e) {
-    if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) {
-        $pdo->rollBack();
+    if (isset($pdo) &&$pdo instanceof PDO && $pdo->inTransaction()) {$pdo->rollBack();
     }
     error_log('Webhook error: ' . $e->getMessage());
     http_response_code(500);
