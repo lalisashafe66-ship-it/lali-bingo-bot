@@ -23,7 +23,7 @@ $token = trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: getenv('BOT_TOKEN') ?: ''
 $adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '730967613'));
 $webAppUrl = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/') . '/index.php';
 $referralBonusEtb = round((float)(getenv('REFERRAL_BONUS_ETB') ?: '5.00'), 2);
-const MAX_REFERRALS_PER_USER = 2; // Give referral bonus for first 2 invited players only
+const MAX_REFERRALS_PER_USER = 2; // Give 5.00 ETB referral bonus for first 2 invited players only
 const PROMO_POST_COOLDOWN_SECONDS = 7200; // 2 hours
 
 if ($token === '') {
@@ -1118,7 +1118,7 @@ function applyJoinReferralBonus(
     string $newUserId,
     string $newUserName,
     string $referrerId,
-    float $bonusAmount
+    float $bonusAmount = 5.00
 ): array {
     $referrerId = preg_replace('/\D+/', '', $referrerId) ?? '';
     if ($referrerId === '' || $referrerId === $newUserId) {
@@ -1162,7 +1162,8 @@ function applyJoinReferralBonus(
             ->execute([$referrerId, $ts, $newUserId]);
 
         $maxReferrals = defined('MAX_REFERRALS_PER_USER') ? MAX_REFERRALS_PER_USER : 2;
-        $actualBonus = ($refInvites < $maxReferrals && $bonusAmount > 0) ? $bonusAmount : 0.00;
+        $effectiveBonus = $bonusAmount > 0 ? round($bonusAmount, 2) : 5.00;
+        $actualBonus = ($refInvites < $maxReferrals) ? $effectiveBonus : 0.00;
         $refAfter = round($refBefore + $actualBonus, 2);
         $newInvites = $refInvites + 1;
 
@@ -1181,7 +1182,7 @@ function applyJoinReferralBonus(
                 $actualBonus,
                 $refBefore,
                 $refAfter,
-                "Join referral bonus for inviting {$newUserId}"
+                "Join referral bonus (+5.00 ETB) for inviting {$newUserId}"
             );
         }
 
@@ -2194,17 +2195,14 @@ try {
                       . "• Ref: {$txRef}\n"
                       . "• Message:\n{$text}";
 
-            sendPlayerNotification($pdo, $token, $adminId, $adminMsg);
-            tgPost($token, 'sendMessage', [
-                'chat_id'      => $adminId,
-                'text'         => "Approve or reject Deposit #{$txId} ({$methodLabel}, " . number_format($amount, 2) . " ETB) for {$firstName} ({$userId}):",
-                'reply_markup' => [
-                    'inline_keyboard' => [[
-                        ['text' => '✅ Approve', 'callback_data' => "approve_tx:{$txId}"],
-                        ['text' => '❌ Reject',  'callback_data' => "reject_tx:{$txId}"],
-                    ]],
-                ],
-            ]);
+            $approvalKeyboard = [
+                'inline_keyboard' => [[
+                    ['text' => '✅ Approve', 'callback_data' => "approve_tx:{$txId}"],
+                    ['text' => '❌ Reject',  'callback_data' => "reject_tx:{$txId}"],
+                ]],
+            ];
+
+            sendPlayerNotification($pdo, $token, $adminId, $adminMsg, $approvalKeyboard);
         }
 
         $reply = "Your {$methodLabel} deposit message has been submitted for approval.\n"
@@ -2274,17 +2272,14 @@ try {
                                       . "• Remaining Balance: " . number_format($afterBal, 2) . " ETB\n"
                                       . "• Details:\n{$text}";
 
-                            sendPlayerNotification($pdo, $token, $adminId, $adminMsg);
-                            tgPost($token, 'sendMessage', [
-                                'chat_id'      => $adminId,
-                                'text'         => "Approve or reject Withdrawal" . ($wdId > 0 ? " #{$wdId}" : "") . " ({$methodLabel}, " . number_format($wdAmount, 2) . " ETB) for {$firstName} ({$userId}):",
-                                'reply_markup' => [
-                                    'inline_keyboard' => [[
-                                        ['text' => '✅ Approve', 'callback_data' => "approve_wd:{$wdId}:{$userId}:{$wdAmount}"],
-                                        ['text' => '❌ Reject',  'callback_data' => "reject_wd:{$wdId}:{$userId}:{$wdAmount}"],
-                                    ]],
-                                ],
-                            ]);
+                            $wdKeyboard = [
+                                'inline_keyboard' => [[
+                                    ['text' => '✅ Approve', 'callback_data' => "approve_wd:{$wdId}:{$userId}:{$wdAmount}"],
+                                    ['text' => '❌ Reject',  'callback_data' => "reject_wd:{$wdId}:{$userId}:{$wdAmount}"],
+                                ]],
+                            ];
+
+                            sendPlayerNotification($pdo, $token, $adminId, $adminMsg, $wdKeyboard);
                         }
 
                         $reply = "Your {$methodLabel} withdrawal request of " . number_format($wdAmount, 2) . " ETB has been submitted for approval.\n"
