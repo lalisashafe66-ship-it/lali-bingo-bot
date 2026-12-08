@@ -487,7 +487,6 @@ function finalizeRoomWinners(PDO $pdo, array $room, array $winners): array {
         }
     }
 
-    // Deduplicate by telegram_id and allow sharing ONLY up to 2 winners (1 = 100%, 2 = 50/50 split)
     $deduped = [];
     $seenIds = [];
     foreach ($winners as $w) {
