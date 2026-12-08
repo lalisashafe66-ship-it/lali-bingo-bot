@@ -590,7 +590,7 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
     resetAbortedTransaction($pdo);
 
     $now = time();
-    $status = $room['status'];
+    $status = (string)($room['status'] ?? 'waiting');
     $startsAt = (int)($room['starts_at'] ?? (($room['created_at'] ?? $now) + 15));
     $startedAt = (int)($room['started_at'] ?? 0);
     $pool = json_decode($room['draw_pool_json'] ?? '[]', true);
@@ -598,6 +598,7 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
         $pool = range(1, 75);
         shuffle($pool);
     }
+    $pool = array_values(array_map('intval', $pool));
 
     $drawIntervalSec = 2.0;
 
@@ -633,38 +634,63 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
             return finishRoomWithNoWinner($pdo, $room);
         }
 
+        $playerBoards = [];
+        foreach ($entries as $entry) {
+            $tid = (string)($entry['telegram_id'] ?? '');
+            if ($tid === '') continue;
+            $cn = max(1, (int)($entry['player_number'] ?? 1));
+            $playerBoards[] = [
+                'telegram_id'    => $tid,
+                'name'           => resolvePlayerDisplayName($pdo, $tid, (string)($entry['first_name'] ?? '')),
+                'cartela_number' => $cn,
+                'board'          => generateCartelaBoard($cn),
+            ];
+        }
+
         $elapsed = max(0, $now - $startedAt);
-        $targetCalls = min(75, (int)floor($elapsed / $drawIntervalSec) + 1);
-        $called = array_slice($pool, 0, $targetCalls);
-        $calledSet = array_flip(array_map('intval', $called));
+        $maxCallsNow = min(75, (int)floor($elapsed / $drawIntervalSec) + 1);
+
+        $called = [];
+        $calledSet = [];
+        $matchedWinners = [];
+
+        // Draw one number at a time and stop immediately on the closing number
+        for ($i = 0; $i < $maxCallsNow; $i++) {
+            $num = $pool[$i];
+            $called[] = $num;
+            $calledSet[$num] = true;
+
+            $stepWinners = [];
+            $seenStepTids = [];
+            foreach ($playerBoards as $pb) {
+                $tid = $pb['telegram_id'];
+                if (isset($seenStepTids[$tid])) continue;
+                $winLine = hasWinningLine($pb['board'], $calledSet);
+                if ($winLine !== null) {
+                    $seenStepTids[$tid] = true;
+                    $stepWinners[] = [
+                        'telegram_id'    => $tid,
+                        'name'           => $pb['name'],
+                        'cartela_number' => $pb['cartela_number'],
+                        'board'          => $pb['board'],
+                        'winning_line'   => $winLine,
+                        'closing_number' => $num,
+                    ];
+                }
+            }
+
+            if (count($stepWinners) > 0) {
+                $matchedWinners = array_slice($stepWinners, 0, 2);
+                break;
+            }
+        }
 
         $pdo->prepare("UPDATE rooms SET called_numbers_json = ? WHERE id = ?")
             ->execute([json_encode($called), $room['id']]);
         $room['called_numbers_json'] = json_encode($called);
 
-        $matchedWinners = [];
-        $seenWinnerTids = [];
-
-        foreach ($entries as $entry) {
-            $tid = (string)($entry['telegram_id'] ?? '');
-            if ($tid === '' || isset($seenWinnerTids[$tid])) continue;
-            $cn = max(1, (int)($entry['player_number'] ?? 1));
-            $board = generateCartelaBoard($cn);
-            $winLine = hasWinningLine($board, $calledSet);
-            if ($winLine !== null) {
-                $seenWinnerTids[$tid] = true;
-                $matchedWinners[] = [
-                    'telegram_id' => $tid,
-                    'name' => resolvePlayerDisplayName($pdo, $tid, (string)($entry['first_name'] ?? '')),
-                    'cartela_number' => $cn,
-                    'board' => $board,
-                    'winning_line' => $winLine,
-                ];
-            }
-        }
-
         if (count($matchedWinners) > 0) {
-            return finalizeRoomWinners($pdo, $room, array_slice($matchedWinners, 0, 2));
+            return finalizeRoomWinners($pdo, $room, $matchedWinners);
         }
 
         if (count($called) >= 75) {
