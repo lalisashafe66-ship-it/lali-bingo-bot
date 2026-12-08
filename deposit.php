@@ -39,12 +39,13 @@ if (!is_array($input)) {
     $input = [];
 }
 
-$telegramId  = trim((string)($_POST['telegram_id'] ?? $input['telegram_id'] ?? ''));
-$firstName   = trim((string)($_POST['first_name'] ?? $input['first_name'] ?? 'Player'));
-$rawMethod   = strtolower(trim((string)($_POST['method'] ?? $input['method'] ?? 'telebirr')));
-$amount      = round((float)($_POST['amount'] ?? $input['amount'] ?? 0), 2);
-$fullMessage = trim((string)($_POST['full_message'] ?? $input['full_message'] ?? $input['message'] ?? ''));
-$txRef       = strtoupper(trim((string)($_POST['tx_ref'] ?? $input['tx_ref'] ?? '')));
+$rawTelegramId = trim((string)($_POST['telegram_id'] ?? $input['telegram_id'] ?? ''));
+$telegramId    = preg_replace('/\D+/', '', $rawTelegramId) ?? '';
+$firstName     = trim((string)($_POST['first_name'] ?? $input['first_name'] ?? 'Player'));
+$rawMethod     = strtolower(trim((string)($_POST['method'] ?? $input['method'] ?? 'telebirr')));
+$amount        = round((float)($_POST['amount'] ?? $input['amount'] ?? 0), 2);
+$fullMessage   = trim((string)($_POST['full_message'] ?? $input['full_message'] ?? $input['message'] ?? ''));
+$txRef         = strtoupper(trim((string)($_POST['tx_ref'] ?? $input['tx_ref'] ?? '')));
 
 $methodKey   = (str_contains($rawMethod, 'bank') || str_contains($rawMethod, 'cbe')) ? 'bank' : 'telebirr';
 $methodLabel = $paymentMethods[$methodKey]['label'];
@@ -58,12 +59,12 @@ if ($amount < 10 && $fullMessage !== '' && preg_match('/(\d+(?:\.\d{1,2})?)\s*(?
 if ($txRef === '' && $fullMessage !== '') {
     if (preg_match('/\b(?:transaction\s*(?:id|no|number)|tx\s*ref|ref(?:erence)?\s*(?:id|no)?|receipt\s*(?:no)?|ft)\s*[:#-]?\s*([A-Z0-9]{6,25})\b/i', $fullMessage, $rm)) {
         $txRef = strtoupper($rm[1]);
-    } elseif (preg_match('/\b([A-Z0-9]{8,20})\b/', $fullMessage, $rm)) {
+    } elseif (preg_match('/\b([A-Z]{2,5}[0-9]{5,18}|[0-9]{2,5}[A-Z]{2,5}[A-Z0-9]{3,14})\b/', $fullMessage, $rm)) {
         $txRef = strtoupper($rm[1]);
     }
 }
 
-if ($telegramId === '' || $telegramId === 'undefined' || $telegramId === 'null') {
+if ($telegramId === '' || $rawTelegramId === 'undefined' || $rawTelegramId === 'null') {
     echo json_encode(['success' => false, 'error' => 'Player ID is missing.']);
     exit;
 }
@@ -132,17 +133,26 @@ try {
 
     $pdo->beginTransaction();
 
+    $cleanName = $firstName !== '' ? $firstName : 'Player';
     if ($isPgsql) {
         $pdo->prepare("
             INSERT INTO players (telegram_id, first_name, phone, balance, created_at, updated_at)
             VALUES (?, ?, 'WebUser', 0.00, ?, ?)
-            ON CONFLICT (telegram_id) DO NOTHING
-        ")->execute([$telegramId, $firstName !== '' ? $firstName : 'Player', $ts, $ts]);
+            ON CONFLICT (telegram_id) DO UPDATE
+            SET first_name = COALESCE(NULLIF(players.first_name, ''), EXCLUDED.first_name),
+                updated_at = EXCLUDED.updated_at
+        ")->execute([$telegramId, $cleanName, $ts, $ts]);
     } else {
         $pdo->prepare("
             INSERT OR IGNORE INTO players (telegram_id, first_name, phone, balance, created_at, updated_at)
             VALUES (?, ?, 'WebUser', 0.00, ?, ?)
-        ")->execute([$telegramId, $firstName !== '' ? $firstName : 'Player', $ts, $ts]);
+        ")->execute([$telegramId, $cleanName, $ts, $ts]);
+        $pdo->prepare("
+            UPDATE players
+            SET first_name = CASE WHEN first_name IS NULL OR first_name = '' THEN ? ELSE first_name END,
+                updated_at = ?
+            WHERE telegram_id = ?
+        ")->execute([$cleanName, $ts, $telegramId]);
     }
 
     $balStmt = $pdo->prepare("SELECT balance FROM players WHERE telegram_id = ?");
@@ -157,7 +167,7 @@ try {
         VALUES (?, ?, ?, ?, 'pending', ?, ?)
     ");
     $stmt->execute([$telegramId, $uniqueRef, $amount, $sourceTag, $ts, $fullMessage]);
-    $txId = (int)$pdo->lastInsertId();
+    $txId = $isPgsql ? (int)$pdo->lastInsertId('transactions_id_seq') : (int)$pdo->lastInsertId();
 
     $pdo->prepare("
         INSERT INTO balance_ledger (telegram_id, room_id, type, amount, balance_before, balance_after, note, created_at)
@@ -175,6 +185,7 @@ try {
 
     echo json_encode([
         'success'        => true,
+        'telegram_id'    => $telegramId,
         'transaction_id' => $txId,
         'tx_reference'   => $uniqueRef,
         'method'         => $methodLabel,
