@@ -1478,11 +1478,14 @@ label.style.color = autoMode ? '#4ade80' : '#ff8c00';
 function refreshCurrentGameState() {
 syncBalance();
 if (currentRoomId) {
-fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
 cache: 'no-store'
 })
 .then(r => r.json())
 .then(data => {
+if (data.player_balance !== undefined && data.player_balance !== null) {
+updateBalanceUI(data.player_balance);
+}
 if (!data.success || !data.room) return;
 const room = data.room;
 updateHudMenu(room);
@@ -2061,7 +2064,7 @@ banner.textContent = `Won ${prizeAmt} ETB (80% Derash)`;
 const names = validWinners.map(w =>
 (w.name && w.name !== 'Player') ? w.name : (String(w.telegram_id) === String(telegramId) ? playerName : 'Player')
 );
-const shareAmt = Number(w0?.prize ?? validWinners[0].prize ?? (((roomObj && roomObj.derash) || 0) / 2)).toFixed(2);
+const shareAmt = Number(validWinners[0].prize ?? (((roomObj && roomObj.derash) || 0) / 2)).toFixed(2);
 topNameEl.textContent = `${names[0]} & ${names[1]}`;
 banner.textContent = `Shared ${shareAmt} ETB each (2 Winners)`;
 } else {
@@ -2174,11 +2177,14 @@ currentRoomId = roomId;
 
 const tick = () => {
 if (!currentRoomId) return;
-fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
 cache: 'no-store'
 })
 .then(r => r.json())
 .then(data => {
+if (data.player_balance !== undefined && data.player_balance !== null) {
+updateBalanceUI(data.player_balance);
+}
 if (!data.success || !data.room) return;
 const room = data.room;
 if (room.status === 'finished') {
@@ -2216,11 +2222,14 @@ if (currentRoomId) return;
 const gameSec = document.getElementById('screen-game');
 if (!gameSec || gameSec.classList.contains('d-none')) return;
 
-fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+fetch(`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
 cache: 'no-store'
 })
 .then(r => r.json())
 .then(data => {
+if (data.player_balance !== undefined && data.player_balance !== null) {
+updateBalanceUI(data.player_balance);
+}
 if (!data.success) return;
 if (data.room && data.room.status === 'waiting') {
 document.getElementById('setup-prize-pool').textContent = `Derash: ${Number(data.room.derash || 0).toFixed(2)} ETB`;
@@ -2246,11 +2255,14 @@ renderWaitActiveScreen(room, noticeMsg || 'Please wait until this game ends; you
 stopRoomPolling();
 roomPollInterval = setInterval(() => {
 if (!currentRoomId) return;
-fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(room.room_id)}&stake=${encodeURIComponent(selectedStake)}&_t=${Date.now()}`, {
+fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(room.room_id)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(telegramId)}&_t=${Date.now()}`, {
 cache: 'no-store'
 })
 .then(r => r.json())
 .then(data => {
+if (data.player_balance !== undefined && data.player_balance !== null) {
+updateBalanceUI(data.player_balance);
+}
 if (!data.success || !data.room) {
 leaveToSetup();
 return;
