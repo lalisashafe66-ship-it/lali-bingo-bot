@@ -31,13 +31,22 @@ function tgApi(string $token, string $method, array $payload): array {
     return is_array($decoded) ? $decoded : ['ok' => false];
 }
 
-function hasPgTable(PDO $pdo, string $table): bool {
-    $stmt = $pdo->prepare("
-        SELECT 1
-        FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name = ?
-        LIMIT 1
-    ");
+function tableExistsCompat(PDO $pdo, string $table): bool {
+    if (!preg_match('/^[a-zA-Z0-9_]+$/', $table)) {
+        return false;
+    }
+    $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+    if ($driver === 'pgsql') {
+        $stmt = $pdo->prepare("
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name = ?
+            LIMIT 1
+        ");
+        $stmt->execute([$table]);
+        return (bool)$stmt->fetchColumn();
+    }
+    $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1");
     $stmt->execute([$table]);
     return (bool)$stmt->fetchColumn();
 }
@@ -87,11 +96,11 @@ function approveDepositById(PDO $pdo, int $txId): array {
             $before = 0.0;
             $canonicalId = $playerId;
         } else {
-            $canonicalId = (string)$player['telegram_id'];
+            $canonicalId = trim((string)$player['telegram_id']);
             $before = round((float)($player['balance'] ?? 0.0), 2);
             if (trim((string)($player['chat_id'] ?? '')) === '') {
                 $pdo->prepare("UPDATE players SET chat_id = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-                    ->execute([$playerId, $ts, $canonicalId]);
+                    ->execute([$canonicalId, $ts, $canonicalId]);
             }
         }
 
@@ -103,7 +112,7 @@ function approveDepositById(PDO $pdo, int $txId): array {
         $pdo->prepare("UPDATE transactions SET status = 'approved' WHERE id = ?")
             ->execute([$txId]);
 
-        if (hasPgTable($pdo, 'balance_ledger')) {
+        if (tableExistsCompat($pdo, 'balance_ledger')) {
             $pdo->prepare("
                 INSERT INTO balance_ledger (telegram_id, room_id, type, amount, balance_before, balance_after, note, created_at)
                 VALUES (?, NULL, 'deposit', ?, ?, ?, ?, ?)
