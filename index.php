@@ -1330,7 +1330,6 @@
         if (id) {
           sessionStorage.removeItem('Smart_bingo_guest_id');
           localStorage.removeItem('Smart_bingo_guest_id');
-          localStorage.removeItem('Smart_bingo_saved_tg_id');
           sessionStorage.setItem('Smart_bingo_tg_id', id);
           localStorage.setItem('Smart_bingo_tg_id', id);
           return id;
@@ -1354,11 +1353,7 @@
       const cachedReal = sessionStorage.getItem('Smart_bingo_tg_id') || localStorage.getItem('Smart_bingo_tg_id');
       if (cachedReal) return cachedReal;
 
-      if (!getWebApp()) {
-        return getOrCreateFallbackPlayerId();
-      }
-
-      return '';
+      return getOrCreateFallbackPlayerId();
     }
 
     function getReferrerId() {
@@ -1514,7 +1509,7 @@
       const idEl = document.getElementById('profile-id');
       if (nameEl) nameEl.textContent = playerName;
       if (avatarEl) avatarEl.textContent = (playerName.charAt(0) || 'P').toUpperCase();
-      if (idEl) idEl.textContent = telegramId || 'Connecting...';
+      if (idEl) idEl.textContent = telegramId || '--';
       if (telegramId) syncBalance();
     }
 
@@ -1567,10 +1562,6 @@
 
     function sendDepositForApproval() {
       applyDetectedIdentity();
-      if (!telegramId) {
-        alert('Still loading your Telegram ID. Please wait a second and try again.');
-        return;
-      }
       const msgEl = document.getElementById('dep-msg');
       const amtEl = document.getElementById('dep-amt');
       const fullMessage = (msgEl.value || '').trim();
@@ -1657,7 +1648,6 @@
       return out;
     }
 
-    // Returns ONLY lines that are 100% closed right now (no partial/near-miss lines)
     function getClosedWinningLines(boardArr, calledSet) {
       if (!Array.isArray(boardArr) || boardArr.length !== 25) return [];
       const lines = [
@@ -2309,11 +2299,6 @@
       if (isJoiningTable) return;
       applyDetectedIdentity();
 
-      if (!telegramId) {
-        alert('Still loading your Telegram ID. Please wait a second and try again.');
-        return;
-      }
-
       if (selectedCartelaNumbers.length === 0) {
         alert('Please select at least 1 cartela before playing.');
         return;
@@ -2383,10 +2368,6 @@
 
     function requestWithdrawal() {
       applyDetectedIdentity();
-      if (!telegramId) {
-        alert('Still loading your Telegram ID. Please wait a second and try again.');
-        return;
-      }
       const amount = prompt(`Enter amount to withdraw (Available: ${balance.toFixed(2)} ETB):`, '50');
       if (!amount) return;
       const amtNum = parseFloat(amount);
