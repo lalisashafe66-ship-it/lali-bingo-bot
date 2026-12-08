@@ -73,7 +73,10 @@ function normalizeIdForColumn(PDO $pdo, string $table, string $column, string $r
     return $clean;
 }
 
-function resetAbortedTransaction(PDO $pdo): void {
+function resetAbortedTransaction(?PDO $pdo): void {
+    if (!$pdo) {
+        return;
+    }
     try {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
@@ -84,7 +87,7 @@ function resetAbortedTransaction(PDO $pdo): void {
 }
 
 function ensureGameSchema(PDO $pdo): void {
-    $tsType = isPgsql($pdo) ? 'TEXT' : 'TEXT';
+    $tsType = 'TEXT';
     $idCol  = isPgsql($pdo) ? 'BIGSERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
 
     $pdo->exec("
@@ -695,6 +698,7 @@ function findActiveRoomForStake(PDO $pdo, int $stake): ?array {
 
 try {
     $pdo = getBingoPdo();
+    resetAbortedTransaction($pdo);
     ensureGameSchema($pdo);
 
     $action = trim((string)($_POST['action'] ?? $_GET['action'] ?? ''));
@@ -792,6 +796,8 @@ try {
             echo json_encode(['success' => false, 'error' => 'Maximum 3 cartelas allowed per round.']);
             exit;
         }
+
+        resetAbortedTransaction($pdo);
 
         $activeRoom = findActiveRoomForStake($pdo, $stake);
         if ($activeRoom) {
@@ -901,7 +907,11 @@ try {
             exit;
         } catch (Throwable $e) {
             resetAbortedTransaction($pdo);
-            throw $e;
+            echo json_encode([
+                'success' => false,
+                'error'   => 'Join failed: ' . $e->getMessage(),
+            ]);
+            exit;
         }
     }
 
@@ -957,7 +967,11 @@ try {
             exit;
         } catch (Throwable $e) {
             resetAbortedTransaction($pdo);
-            throw $e;
+            echo json_encode([
+                'success' => false,
+                'error'   => 'Withdrawal failed: ' . $e->getMessage(),
+            ]);
+            exit;
         }
     }
 
