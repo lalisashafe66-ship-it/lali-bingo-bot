@@ -1,4 +1,6 @@
 <?php
+declare(strict_types=1);
+
 // balance.php - Fetches player wallet balance
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
@@ -14,12 +16,12 @@ if ($telegramId === '' || $telegramId === 'undefined' || $telegramId === 'null')
 
 try {
     $pdo = getBingoPdo();
-    $stmt = $pdo->prepare("SELECT balance FROM players WHERE telegram_id = ?");
+    $stmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
     $stmt->execute([$telegramId]);
     $player = $stmt->fetch(PDO::FETCH_ASSOC);
 
     $balance = $player ? round((float)$player['balance'], 2) : 0.00;
     echo json_encode(['success' => true, 'balance' => $balance]);
-} catch (Exception $e) {
+} catch (Throwable $e) {
     echo json_encode(['success' => false, 'balance' => 0.00]);
 }
