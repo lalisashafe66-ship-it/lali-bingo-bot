@@ -2032,22 +2032,26 @@ return `
 }
 
 function openWinnerModal(roomId, winners, roomObj) {
+if ('speechSynthesis' in window) {
+try { window.speechSynthesis.cancel(); } catch (_) {}
+}
 const key = `${roomId}:${(roomObj && roomObj.game_code) || ''}`;
 if (!roomId || winnerModalShownForRoom === key) return;
 winnerModalShownForRoom = key;
 stopRoomPolling();
 currentRoomId = null;
-syncBalance();
-if ('speechSynthesis' in window) {
-try { window.speechSynthesis.cancel(); } catch (_) {}
+
+if (roomObj && Array.isArray(roomObj.called_numbers)) {
+calledNumbers = roomObj.called_numbers;
 }
+
+syncBalance();
 if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
 
 const fallbackCartelaNum = (activePlayCartelas[0] && activePlayCartelas[0].number) || 1;
 const topNameEl = document.getElementById('winner-top-name');
 const banner = document.getElementById('winner-list-banner');
 
-// Allow sharing ONLY if up to 2 players closed together (1 = 100%, 2 = shared)
 const validWinners = Array.isArray(winners) ? winners.slice(0, 2) : [];
 const myWinnerEntry = validWinners.find(w => String(w.telegram_id) === String(telegramId)) || null;
 const didIWin = Boolean(myWinnerEntry);
@@ -2140,7 +2144,6 @@ currentDerash = Number(room.derash || 0);
 const arr = Array.isArray(room.called_numbers) ? room.called_numbers : [];
 const latest = arr.length > 0 ? arr[arr.length - 1] : null;
 calledNumbers = arr;
-
 updateHudMenu(room);
 document.getElementById('play-game-code').textContent = currentGameCode;
 document.getElementById('play-derash').textContent = currentDerash.toFixed(0);
