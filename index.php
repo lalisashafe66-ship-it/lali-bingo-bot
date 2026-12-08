@@ -1354,7 +1354,6 @@
       const cachedReal = sessionStorage.getItem('Smart_bingo_tg_id') || localStorage.getItem('Smart_bingo_tg_id');
       if (cachedReal) return cachedReal;
 
-      // Only use a 90... guest ID when opened outside Telegram WebApp
       if (!getWebApp()) {
         return getOrCreateFallbackPlayerId();
       }
@@ -1461,6 +1460,7 @@
         label.textContent = autoMode ? 'ON' : 'OFF';
         label.style.color = autoMode ? '#4ade80' : '#ff8c00';
       }
+      if (autoMode) renderPlayroomScreen({ game_code: currentGameCode, derash: currentDerash, called_numbers: calledNumbers });
     }
 
     function syncAutoModeFromPlayroom(checked) {
@@ -1472,6 +1472,7 @@
         label.textContent = autoMode ? 'ON' : 'OFF';
         label.style.color = autoMode ? '#4ade80' : '#ff8c00';
       }
+      if (autoMode) renderPlayroomScreen({ game_code: currentGameCode, derash: currentDerash, called_numbers: calledNumbers });
     }
 
     function refreshCurrentGameState() {
@@ -1656,27 +1657,21 @@
       return out;
     }
 
-    function hasWinningLineClient(boardArr, calledSet) {
-      if (!Array.isArray(boardArr) || boardArr.length !== 25) return null;
+    // Returns ONLY lines that are 100% closed right now (no partial/near-miss lines)
+    function getClosedWinningLines(boardArr, calledSet) {
+      if (!Array.isArray(boardArr) || boardArr.length !== 25) return [];
       const lines = [
         [0,1,2,3,4], [5,6,7,8,9], [10,11,12,13,14], [15,16,17,18,19], [20,21,22,23,24],
         [0,5,10,15,20], [1,6,11,16,21], [2,7,12,17,22], [3,8,13,18,23], [4,9,14,19,24],
         [0,6,12,18,24], [4,8,12,16,20],
         [0,4,20,24],
       ];
+      const closed = [];
       for (const line of lines) {
-        let ok = true;
-        for (const idx of line) {
-          if (idx === 12) continue;
-          const val = Number(boardArr[idx]);
-          if (!calledSet.has(val)) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) return line;
+        const allHit = line.every(idx => idx === 12 || calledSet.has(Number(boardArr[idx])));
+        if (allHit) closed.push(line);
       }
-      return null;
+      return closed;
     }
 
     function initActivePlayCartelas(numbers) {
@@ -1697,7 +1692,8 @@
       const card = activePlayCartelas.find(c => c.number === cartelaNum);
       if (!card) return;
       const val = Number(card.board[idx]);
-      if (!calledNumbers.includes(val)) return;
+      const calledSet = new Set((Array.isArray(calledNumbers) ? calledNumbers : []).map(Number));
+      if (!calledSet.has(val)) return;
       card.marked[idx] = !card.marked[idx];
       renderAllPlayroomCartelas();
     }
@@ -1714,12 +1710,12 @@
       const box = document.getElementById(containerId);
       if (!box) return;
       if (!numbers || numbers.length === 0) { box.innerHTML = ''; return; }
-      const calledSet = new Set(calledNumbers);
+      const calledSet = new Set((Array.isArray(calledNumbers) ? calledNumbers : []).map(Number));
       box.innerHTML = numbers.map(num => {
         const board = generateDeterministicCard(num);
         const cellsHtml = board.map((val, idx) => {
           const isStar = idx === 12;
-          const isHit = !isStar && calledSet.has(val);
+          const isHit = !isStar && calledSet.has(Number(val));
           return `<div class="mini-cell${isStar ? ' star' : (isHit ? ' hit' : '')}">${isStar ? '★' : val}</div>`;
         }).join('');
         return `
@@ -1900,6 +1896,22 @@
       playTone(letterPitch * 1.25, 'sine', 0.18, 0.12);
     }
 
+    function announcePhrase(phrase) {
+      if (!soundEnabled || !phrase) return;
+      if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+        playCalledNumberFallbackTone('N', 50);
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const ut = new SpeechSynthesisUtterance(phrase);
+        ut.rate = 0.98;
+        ut.pitch = 1.05;
+        ut.volume = 1.0;
+        window.speechSynthesis.speak(ut);
+      } catch (_) {}
+    }
+
     function announceBall(letter, number) {
       if (!soundEnabled) return;
       const phrase = `${letter} ${number}`;
@@ -2008,27 +2020,32 @@
     function renderAllPlayroomCartelas() {
       const container = document.getElementById('play-cartelas-container');
       if (!container) return;
-      const calledSet = new Set(calledNumbers);
+      const calledSet = new Set((Array.isArray(calledNumbers) ? calledNumbers : []).map(Number));
 
       container.innerHTML = activePlayCartelas.map(item => {
-        const winLine = hasWinningLineClient(item.board, calledSet);
-        const winSet = new Set(Array.isArray(winLine) ? winLine : []);
-        const cellsHtml = item.board.map((num, idx) => {
+        const closedLines = getClosedWinningLines(item.board, calledSet);
+        const hasClosedLine = closedLines.length > 0;
+        const winSet = new Set(closedLines.flat());
+
+        const cellsHtml = item.board.map((rawNum, idx) => {
+          const num = Number(rawNum);
           const isFree = idx === 12;
-          const isMarked = isFree || Boolean(item.marked[idx]);
-          const isWinCell = winSet.has(idx);
-          const isHintCell = !isFree && !isMarked && !isWinCell && calledSet.has(num);
+          const isCalledHit = !isFree && calledSet.has(num);
+          const isMarked = isFree || (isCalledHit && Boolean(item.marked[idx]));
+          const isWinCell = hasClosedLine && winSet.has(idx);
+          const isHintCell = !isFree && !isMarked && !isWinCell && isCalledHit;
+
           const cls = 'bingo-cell' +
             (isWinCell ? ' win-highlight' : (isFree ? ' free' : (isMarked ? ' marked' : (isHintCell ? ' hint-ready' : ''))));
-          const clickAttr = (!isFree && calledSet.has(num)) ? ` onclick="toggleCellMark(${item.number}, ${idx})"` : '';
+          const clickAttr = isCalledHit ? ` onclick="toggleCellMark(${item.number}, ${idx})"` : '';
           return `<div class="${cls}"${clickAttr}>${isFree ? '★' : num}</div>`;
         }).join('');
 
         return `
-          <div class="light-cartela-box${winLine ? ' has-win' : ''}">
+          <div class="light-cartela-box${hasClosedLine ? ' has-win' : ''}">
             <div class="top-stripe"></div>
             <div class="light-cartela-hdr">
-              <span>Smart Bingo${winLine ? ' — LINE!' : ''}</span>
+              <span>Smart Bingo${hasClosedLine ? ' — BINGO!' : ''}</span>
               <span>#${item.number}</span>
             </div>
             <div class="bingo-5col" style="padding-bottom:3px;gap:2px;">
@@ -2051,9 +2068,7 @@
       stopRoomPolling();
       currentRoomId = null;
       syncBalance();
-      if ('speechSynthesis' in window) {
-        try { window.speechSynthesis.cancel(); } catch (_) {}
-      }
+      announcePhrase('Bingo!');
       if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
 
       const fallbackCartelaNum = (activePlayCartelas[0] && activePlayCartelas[0].number) || 1;
@@ -2088,15 +2103,20 @@
       const winBoard = (displayWinner && Array.isArray(displayWinner.board) && displayWinner.board.length === 25)
         ? displayWinner.board
         : generateDeterministicCard((displayWinner && displayWinner.cartela_number) || fallbackCartelaNum);
-      const winLineSet = new Set((displayWinner && Array.isArray(displayWinner.winning_line)) ? displayWinner.winning_line : []);
-      const calledSet = new Set((roomObj && Array.isArray(roomObj.called_numbers)) ? roomObj.called_numbers : calledNumbers);
+
+      const calledSet = new Set((roomObj && Array.isArray(roomObj.called_numbers) ? roomObj.called_numbers : calledNumbers).map(Number));
+      const rawWinLine = (displayWinner && Array.isArray(displayWinner.winning_line)) ? displayWinner.winning_line.map(Number) : [];
+      const rawLineValid = rawWinLine.length > 0 && rawWinLine.every(idx => idx === 12 || calledSet.has(Number(winBoard[idx])));
+      const fallbackClosed = getClosedWinningLines(winBoard, calledSet);
+      const winLineSet = new Set(rawLineValid ? rawWinLine : (fallbackClosed[0] || []));
 
       document.getElementById('winner-board-title').textContent =
         displayWinner ? `#${displayWinner.cartela_number}` : `#${fallbackCartelaNum}`;
 
       const grid = document.getElementById('winner-board-grid');
       grid.innerHTML = '';
-      winBoard.forEach((num, idx) => {
+      winBoard.forEach((rawNum, idx) => {
+        const num = Number(rawNum);
         const cell = document.createElement('div');
         const isFree = idx === 12;
         const isCalled = isFree || calledSet.has(num);
@@ -2149,7 +2169,7 @@
       showOnlyScreen('playroom');
       currentGameCode = room.game_code || '--';
       currentDerash = Number(room.derash || 0);
-      const arr = Array.isArray(room.called_numbers) ? room.called_numbers : [];
+      const arr = Array.isArray(room.called_numbers) ? room.called_numbers.map(Number) : [];
       const latest = arr.length > 0 ? arr[arr.length - 1] : null;
       calledNumbers = arr;
 
@@ -2170,15 +2190,20 @@
       renderHorizontalMasterBoard('play-master-grid', new Set(arr), latest);
 
       const calledSet = new Set(calledNumbers);
-      if (autoMode) {
-        activePlayCartelas.forEach(item => {
-          item.board.forEach((num, idx) => {
-            if (idx !== 12 && calledSet.has(num) && !item.marked[idx]) {
-              item.marked[idx] = true;
-            }
-          });
+      activePlayCartelas.forEach(item => {
+        item.board.forEach((rawNum, idx) => {
+          if (idx === 12) {
+            item.marked[idx] = true;
+            return;
+          }
+          const num = Number(rawNum);
+          if (!calledSet.has(num)) {
+            item.marked[idx] = false;
+          } else if (autoMode) {
+            item.marked[idx] = true;
+          }
         });
-      }
+      });
 
       renderAllPlayroomCartelas();
     }
