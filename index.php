@@ -1664,13 +1664,28 @@ return 'O';
 
 function generateDeterministicCard(cartelaNumber) {
 const num = Math.max(1, Math.min(400, Number(cartelaNumber) || 1));
-let state = (num * 2654435761) & 0x7fffffff;
-if (state === 0) state = 123456789;
+let state = (Math.imul(num, 0x9E3779B9) + 0x85EBCA6B) >>> 0;
+
 function nextInt(maxExclusive) {
-state = (state * 1664525 + 1013904223) & 0x7fffffff;
-return state % maxExclusive;
+state = (state + 0x6D2B79F5) >>> 0;
+let t = state;
+t = Math.imul(t ^ (t >>> 15), t | 1);
+t = (t + Math.imul(t ^ (t >>> 7), t | 61)) >>> 0;
+const r = (t ^ (t >>> 14)) >>> 0;
+const idx = Math.floor((r / 4294967296) * maxExclusive);
+if (idx < 0) return 0;
+if (idx >= maxExclusive) return maxExclusive - 1;
+return idx;
 }
-const ranges = [[1, 15], [16, 30], [31, 45], [46, 60], [61, 75]];
+
+const ranges = [
+[1, 15],
+[16, 30],
+[31, 45],
+[46, 60],
+[61, 75],
+];
+
 const cols = ranges.map(([min, max]) => {
 const pool = [];
 for (let n = min; n <= max; n++) pool.push(n);
@@ -1682,6 +1697,7 @@ pool[j] = tmp;
 }
 return pool.slice(0, 5);
 });
+
 const out = [];
 for (let r = 0; r < 5; r++) {
 for (let c = 0; c < 5; c++) {
