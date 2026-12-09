@@ -1663,19 +1663,22 @@ return 'O';
 }
 
 function generateDeterministicCard(cartelaNumber) {
-let seed = (cartelaNumber * 2654435761) & 0x7fffffff;
-if (seed === 0) seed = 1;
-function randInt(maxExclusive) {
-seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-return seed % maxExclusive;
+const num = Math.max(1, Math.min(400, Number(cartelaNumber) || 1));
+let state = (num * 2654435761) & 0x7fffffff;
+if (state === 0) state = 123456789;
+function nextInt(maxExclusive) {
+state = (state * 1664525 + 1013904223) & 0x7fffffff;
+return state % maxExclusive;
 }
 const ranges = [[1, 15], [16, 30], [31, 45], [46, 60], [61, 75]];
 const cols = ranges.map(([min, max]) => {
 const pool = [];
-for (let i = min; i <= max; i++) pool.push(i);
+for (let n = min; n <= max; n++) pool.push(n);
 for (let i = pool.length - 1; i > 0; i--) {
-const j = randInt(i + 1);
-[pool[i], pool[j]] = [pool[j], pool[i]];
+const j = nextInt(i + 1);
+const tmp = pool[i];
+pool[i] = pool[j];
+pool[j] = tmp;
 }
 return pool.slice(0, 5);
 });
@@ -1691,10 +1694,18 @@ return out;
 function hasWinningLineClient(boardArr, calledSet) {
 if (!Array.isArray(boardArr) || boardArr.length !== 25) return null;
 const lines = [
-[0,1,2,3,4], [5,6,7,8,9], [10,11,12,13,14], [15,16,17,18,19], [20,21,22,23,24],
-[0,5,10,15,20], [1,6,11,16,21], [2,7,12,17,22], [3,8,13,18,23], [4,9,14,19,24],
-[0,6,12,18,24], [4,8,12,16,20],
-[0,4,20,24],
+[0, 1, 2, 3, 4],
+[5, 6, 7, 8, 9],
+[10, 11, 12, 13, 14],
+[15, 16, 17, 18, 19],
+[20, 21, 22, 23, 24],
+[0, 5, 10, 15, 20],
+[1, 6, 11, 16, 21],
+[2, 7, 12, 17, 22],
+[3, 8, 13, 18, 23],
+[4, 9, 14, 19, 24],
+[0, 6, 12, 18, 24],
+[4, 8, 12, 16, 20],
 ];
 for (const line of lines) {
 let ok = true;
@@ -2121,21 +2132,23 @@ banner.textContent = 'Round Ended';
 }
 
 const displayWinner = myWinnerEntry || validWinners[0] || null;
-const winBoard = (displayWinner && Array.isArray(displayWinner.board) && displayWinner.board.length === 25)
-? displayWinner.board
-: generateDeterministicCard((displayWinner && displayWinner.cartela_number) || fallbackCartelaNum);
-const winLineSet = new Set((displayWinner && Array.isArray(displayWinner.winning_line)) ? displayWinner.winning_line : []);
-const calledSet = new Set((roomObj && Array.isArray(roomObj.called_numbers)) ? roomObj.called_numbers : calledNumbers);
+const winnerCartelaNum = (displayWinner && Number(displayWinner.cartela_number)) || fallbackCartelaNum;
+const winBoard = generateDeterministicCard(winnerCartelaNum);
 
-document.getElementById('winner-board-title').textContent =
-displayWinner ? `#${displayWinner.cartela_number}` : `#${fallbackCartelaNum}`;
+const calledSet = new Set((roomObj && Array.isArray(roomObj.called_numbers)) ? roomObj.called_numbers : calledNumbers);
+const computedLine = hasWinningLineClient(winBoard, calledSet);
+const winLineSet = new Set(
+computedLine || ((displayWinner && Array.isArray(displayWinner.winning_line)) ? displayWinner.winning_line : [])
+);
+
+document.getElementById('winner-board-title').textContent = `#${winnerCartelaNum}`;
 
 const grid = document.getElementById('winner-board-grid');
 grid.innerHTML = '';
 winBoard.forEach((num, idx) => {
 const cell = document.createElement('div');
 const isFree = idx === 12;
-const isCalled = isFree || calledSet.has(num);
+const isCalled = isFree || calledSet.has(Number(num));
 const isWinCell = winLineSet.has(idx);
 cell.className = 'bingo-cell' +
 (isWinCell ? ' win-highlight' : (isFree ? ' free' : (isCalled ? ' marked' : '')));
@@ -2143,11 +2156,10 @@ cell.textContent = isFree ? '★' : num;
 grid.appendChild(cell);
 });
 
-const playedLabel = activePlayCartelas.map(c => `#${c.number}`).join(', ') || `#${fallbackCartelaNum}`;
 const myPrizeStr = Number((myWinnerEntry && myWinnerEntry.prize) || 0).toFixed(2);
 gameHistory.unshift({
 code: currentGameCode,
-board: displayWinner ? `#${displayWinner.cartela_number}` : playedLabel,
+board: `#${winnerCartelaNum}`,
 won: didIWin,
 status: didIWin ? `Won +${myPrizeStr} ETB` : 'Finished'
 });
