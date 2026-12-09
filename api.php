@@ -97,7 +97,7 @@ function getAdminChatIdEnv(): string {
             return trim($val, "\"'");
         }
     }
-    return '730967613';
+    return '710967613';
 }
 
 function sendTelegramMessage(string $token, string $chatId, string $message): array {
@@ -654,7 +654,6 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
         $calledSet = [];
         $matchedWinners = [];
 
-        // Draw one number at a time and stop immediately on the closing number
         for ($i = 0; $i < $maxCallsNow; $i++) {
             $num = $pool[$i];
             $called[] = $num;
@@ -761,14 +760,14 @@ $action = $_GET['action'] ?? $_POST['action'] ?? '';
 resetAbortedTransaction($pdo);
 
 if ($action === 'get_balance') {
-    $telegramId = trim((string)($_GET['telegram_id'] ?? ''));
+    $telegramId = preg_replace('/\D+/', '', trim((string)($_GET['telegram_id'] ?? ''))) ?? '';
     $rawFirstName = trim((string)($_GET['first_name'] ?? ''));
     $rawUsername = ltrim(trim((string)($_GET['username'] ?? '')), '@');
     $rawRef = preg_replace('/^ref[_-]?/i', '', trim((string)($_GET['referrer_id'] ?? ''))) ?? '';
     $refId = preg_replace('/\D+/', '', $rawRef) ?? '';
 
-    if ($telegramId === '' || $telegramId === 'undefined' || $telegramId === 'null') {
-        echo json_encode(['success' => false, 'balance' => 0.00, 'error' => 'Invalid Telegram ID']);
+    if ($telegramId === '') {
+        echo json_encode(['success' => false, 'telegram_id' => '', 'balance' => 0.00, 'error' => 'Invalid Telegram ID']);
         exit;
     }
 
@@ -807,15 +806,15 @@ if ($action === 'get_balance') {
         $balance = $initialBal;
     }
 
-    echo json_encode(['success' => true, 'balance' => $balance]);
+    echo json_encode(['success' => true, 'telegram_id' => $telegramId, 'balance' => $balance]);
 }
 elseif ($action === 'get_room_state') {
     $roomId = (int)($_GET['room_id'] ?? $_POST['room_id'] ?? 0);
     $stake = (float)($_GET['stake'] ?? $_POST['stake'] ?? 0);
-    $telegramId = trim((string)($_GET['telegram_id'] ?? $_POST['telegram_id'] ?? ''));
+    $telegramId = preg_replace('/\D+/', '', trim((string)($_GET['telegram_id'] ?? $_POST['telegram_id'] ?? ''))) ?? '';
 
     $playerBalance = null;
-    if ($telegramId !== '' && $telegramId !== 'undefined' && $telegramId !== 'null') {
+    if ($telegramId !== '') {
         $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
         $balStmt->execute([$telegramId]);
         $balVal = $balStmt->fetchColumn();
@@ -849,6 +848,7 @@ elseif ($action === 'get_room_state') {
     if (!$room) {
         echo json_encode([
             'success' => true,
+            'telegram_id' => $telegramId,
             'room' => null,
             'player_balance' => $playerBalance,
         ]);
@@ -858,18 +858,19 @@ elseif ($action === 'get_room_state') {
     $payload = buildRoomPayload($pdo, $room);
     echo json_encode([
         'success' => true,
+        'telegram_id' => $telegramId,
         'room' => $payload,
         'player_balance' => $playerBalance,
     ]);
 }
 elseif ($action === 'join_room') {
-    $telegramId = trim((string)($_POST['telegram_id'] ?? ''));
+    $telegramId = preg_replace('/\D+/', '', trim((string)($_POST['telegram_id'] ?? ''))) ?? '';
     $rawFirstName = trim((string)($_POST['first_name'] ?? ''));
     $rawUsername = ltrim(trim((string)($_POST['username'] ?? '')), '@');
     $stake = (float)($_POST['stake'] ?? $_POST['fee'] ?? 0);
     $cartelasRaw = $_POST['cartela_numbers'] ?? '';
 
-    if ($telegramId === '' || $telegramId === 'undefined' || $telegramId === 'null') {
+    if ($telegramId === '') {
         echo json_encode(['success' => false, 'error' => 'Invalid Telegram ID.']);
         exit;
     }
@@ -1055,6 +1056,7 @@ elseif ($action === 'join_room') {
         $payload = buildRoomPayload($pdo, $refreshedRoom);
         echo json_encode([
             'success' => true,
+            'telegram_id' => $telegramId,
             'room_id' => $roomId,
             'cartela_numbers' => $cartelaNumbers,
             'total_players' => $payload['players_count'],
@@ -1068,13 +1070,13 @@ elseif ($action === 'join_room') {
     }
 }
 elseif ($action === 'request_withdrawal') {
-    $telegramId = trim((string)($_POST['telegram_id'] ?? ''));
+    $telegramId = preg_replace('/\D+/', '', trim((string)($_POST['telegram_id'] ?? ''))) ?? '';
     $amount = round((float)($_POST['amount'] ?? 0), 2);
     $rawMethod = strtolower(trim((string)($_POST['method'] ?? 'telebirr')));
     $method = str_contains($rawMethod, 'cbe') ? 'CBE' : 'Telebirr';
     $account = trim((string)($_POST['account'] ?? ''));
 
-    if ($telegramId === '' || $telegramId === 'undefined' || $telegramId === 'null') {
+    if ($telegramId === '') {
         echo json_encode(['success' => false, 'error' => 'Invalid Telegram ID.']);
         exit;
     }
@@ -1169,6 +1171,7 @@ elseif ($action === 'request_withdrawal') {
 
         echo json_encode([
             'success' => true,
+            'telegram_id' => $telegramId,
             'new_balance' => $newBalance,
             'admin_notified' => $notifyRes['sent'],
             'notify_error' => $notifyRes['error'],
@@ -1180,7 +1183,7 @@ elseif ($action === 'request_withdrawal') {
     }
 }
 elseif ($action === 'give_bonus') {
-    $telegramId = trim((string)($_POST['telegram_id'] ?? $_GET['telegram_id'] ?? ''));
+    $telegramId = preg_replace('/\D+/', '', trim((string)($_POST['telegram_id'] ?? $_GET['telegram_id'] ?? ''))) ?? '';
     $amount = (float)($_POST['amount'] ?? $_GET['amount'] ?? 0);
     $note = trim((string)($_POST['note'] ?? $_GET['note'] ?? 'Bonus from Admin'));
     $notifyUser = filter_var($_POST['notify_user'] ?? $_GET['notify_user'] ?? true, FILTER_VALIDATE_BOOLEAN);
