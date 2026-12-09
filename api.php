@@ -143,8 +143,9 @@ function sendTelegramMessage(string $token, string $chatId, string $message): ar
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => $payload,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 12,
-            CURLOPT_CONNECTTIMEOUT => 6,
+            CURLOPT_TIMEOUT => 3,
+            CURLOPT_CONNECTTIMEOUT => 2,
+            CURLOPT_NOSIGNAL => 1,
         ]);
         $rawBody = curl_exec($ch);
         $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -158,7 +159,7 @@ function sendTelegramMessage(string $token, string $chatId, string $message): ar
                 'method' => 'POST',
                 'header' => "Content-Type: application/x-www-form-urlencoded\r\n",
                 'content' => http_build_query($payload),
-                'timeout' => 12,
+                'timeout' => 3,
                 'ignore_errors' => true,
             ],
         ]);
@@ -337,7 +338,6 @@ function mulU32(int $a, int $b): int {
 
 function u32ToFloat(int $x): float {
     $x = u32($x);
-    // Convert unsigned 32-bit int to float in [0, 1)
     $hi = ($x >> 16) & 0xFFFF;
     $lo = $x & 0xFFFF;
     return (($hi * 65536.0) + $lo) / 4294967296.0;
@@ -398,19 +398,16 @@ function hasWinningLine(array $board, array $calledSet): ?array {
     }
 
     $lines = [
-        // 5 horizontal rows
         [0, 1, 2, 3, 4],
         [5, 6, 7, 8, 9],
         [10, 11, 12, 13, 14],
         [15, 16, 17, 18, 19],
         [20, 21, 22, 23, 24],
-        // 5 vertical columns
         [0, 5, 10, 15, 20],
         [1, 6, 11, 16, 21],
         [2, 7, 12, 17, 22],
         [3, 8, 13, 18, 23],
         [4, 9, 14, 19, 24],
-        // 2 main diagonals
         [0, 6, 12, 18, 24],
         [4, 8, 12, 16, 20],
     ];
