@@ -2404,7 +2404,7 @@ formData.append('cartela_numbers', selectedCartelaNumbers.join(','));
 if (referrerId) formData.append('referrer_id', referrerId);
 
 const controller = new AbortController();
-const timeoutId = setTimeout(() => controller.abort(), 12000);
+const timeoutId = setTimeout(() => controller.abort(), 18000);
 
 fetch('api.php', {
 method: 'POST',
