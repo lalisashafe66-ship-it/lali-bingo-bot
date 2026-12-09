@@ -69,15 +69,31 @@ function resetAbortedTransaction(PDO $pdo): void {
     }
 }
 
-function lastInsertIdCompat(PDO $pdo, string $sequenceOrTable): int {
+function insertRoomCompat(PDO $pdo, string $code, float $stake, int $now, int $startsAt, string $poolJson): ?array {
     if (isPgsql($pdo)) {
-        $val = $pdo->lastInsertId($sequenceOrTable);
-        if ($val !== false && $val !== '') {
-            return (int)$val;
-        }
-        return (int)$pdo->lastInsertId();
+        $stmt = $pdo->prepare("
+            INSERT INTO rooms (game_code, stake, status, created_at, starts_at, draw_pool_json, called_numbers_json, winners_json)
+            VALUES (?, ?, 'waiting', ?, ?, ?, '[]', '[]')
+            RETURNING *
+        ");
+        $stmt->execute([$code, $stake, $now, $startsAt, $poolJson]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
     }
-    return (int)$pdo->lastInsertId();
+
+    $stmt = $pdo->prepare("
+        INSERT INTO rooms (game_code, stake, status, created_at, starts_at, draw_pool_json, called_numbers_json, winners_json)
+        VALUES (?, ?, 'waiting', ?, ?, ?, '[]', '[]')
+    ");
+    $stmt->execute([$code, $stake, $now, $startsAt, $poolJson]);
+    $id = (int)$pdo->lastInsertId();
+    if ($id <= 0) {
+        return null;
+    }
+    $byId = $pdo->prepare("SELECT * FROM rooms WHERE id = ? LIMIT 1");
+    $byId->execute([$id]);
+    $row = $byId->fetch(PDO::FETCH_ASSOC);
+    return $row ?: null;
 }
 
 function getBotTokenEnv(): string {
@@ -298,16 +314,50 @@ function generateGameCode(int $length = 5): string {
     return $code;
 }
 
+/**
+ * Unsigned 32-bit PRNG (Mulberry32) so PHP and JS produce bit-for-bit identical boards.
+ */
+function u32(int $v): int {
+    return $v & 0xFFFFFFFF;
+}
+
+function addU32(int $a, int $b): int {
+    return u32((($a & 0xFFFF) + ($b & 0xFFFF)) + ((($a >> 16) + ($b >> 16)) << 16));
+}
+
+function mulU32(int $a, int $b): int {
+    $aLo = $a & 0xFFFF;
+    $aHi = ($a >> 16) & 0xFFFF;
+    $bLo = $b & 0xFFFF;
+    $bHi = ($b >> 16) & 0xFFFF;
+    $lo = $aLo * $bLo;
+    $mid = ($aHi * $bLo + $aLo * $bHi) & 0xFFFF;
+    return u32($lo + ($mid << 16));
+}
+
+function u32ToFloat(int $x): float {
+    $x = u32($x);
+    // Convert unsigned 32-bit int to float in [0, 1)
+    $hi = ($x >> 16) & 0xFFFF;
+    $lo = $x & 0xFFFF;
+    return (($hi * 65536.0) + $lo) / 4294967296.0;
+}
+
 function generateCartelaBoard(int $cartelaNumber): array {
-    $cartelaNumber = max(1, min(400, $cartelaNumber));
-    $state = ($cartelaNumber * 2654435761) & 0x7fffffff;
-    if ($state === 0) {
-        $state = 123456789;
-    }
+    $num = max(1, min(400, $cartelaNumber));
+    $state = addU32(mulU32($num, 0x9E3779B9), 0x85EBCA6B);
 
     $nextInt = static function (int $maxExclusive) use (&$state): int {
-        $state = ($state * 1664525 + 1013904223) & 0x7fffffff;
-        return $state % $maxExclusive;
+        $state = addU32($state, 0x6D2B79F5);
+        $t = $state;
+        $t = mulU32($t ^ (($t >> 15) & 0x1FFFF), $t | 1);
+        $inner = addU32($t, mulU32($t ^ (($t >> 7) & 0x1FFFFFF), $t | 61));
+        $r = $inner ^ (($inner >> 14) & 0x3FFFF);
+        $f = u32ToFloat($r);
+        $idx = (int)floor($f * $maxExclusive);
+        if ($idx < 0) return 0;
+        if ($idx >= $maxExclusive) return $maxExclusive - 1;
+        return $idx;
     };
 
     $ranges = [
@@ -348,16 +398,19 @@ function hasWinningLine(array $board, array $calledSet): ?array {
     }
 
     $lines = [
+        // 5 horizontal rows
         [0, 1, 2, 3, 4],
         [5, 6, 7, 8, 9],
         [10, 11, 12, 13, 14],
         [15, 16, 17, 18, 19],
         [20, 21, 22, 23, 24],
+        // 5 vertical columns
         [0, 5, 10, 15, 20],
         [1, 6, 11, 16, 21],
         [2, 7, 12, 17, 22],
         [3, 8, 13, 18, 23],
         [4, 9, 14, 19, 24],
+        // 2 main diagonals
         [0, 6, 12, 18, 24],
         [4, 8, 12, 16, 20],
     ];
@@ -1019,12 +1072,11 @@ elseif ($action === 'join_room') {
             $code = generateGameCode(5);
             $pool = range(1, 75);
             shuffle($pool);
-            $insRoom = $pdo->prepare("INSERT INTO rooms (game_code, stake, status, created_at, starts_at, draw_pool_json, called_numbers_json, winners_json) VALUES (?, ?, 'waiting', ?, ?, ?, '[]', '[]')");
-            $insRoom->execute([$code, $stake, $now, $now + 15, json_encode($pool)]);
-            $roomId = lastInsertIdCompat($pdo, 'rooms_id_seq');
-            $roomById = $pdo->prepare("SELECT * FROM rooms WHERE id = ? LIMIT 1");
-            $roomById->execute([$roomId]);
-            $room = $roomById->fetch(PDO::FETCH_ASSOC);
+            $room = insertRoomCompat($pdo, $code, $stake, $now, $now + 15, json_encode($pool));
+            if (!$room || empty($room['id'])) {
+                throw new RuntimeException('Could not create waiting room.');
+            }
+            $roomId = (int)$room['id'];
         } else {
             $roomId = (int)$room['id'];
             $now = time();
