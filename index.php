@@ -1437,6 +1437,7 @@ let roomPollInterval = null;
 let gameHistory = [];
 let soundEnabled = true;
 let audioCtx = null;
+let isJoiningRoom = false;
 
 function updateHudMenu(room) {
 const hud = document.getElementById('shared-game-hud');
@@ -1998,6 +1999,7 @@ if (el) el.textContent = formatted;
 }
 
 function syncBalance() {
+if (isJoiningRoom) return;
 const requestId = normalizeUserId(getUserId() || telegramId);
 if (!requestId) return;
 setCanonicalUserId(requestId);
@@ -2253,7 +2255,7 @@ stopRoomPolling();
 currentRoomId = roomId;
 
 const tick = () => {
-if (!currentRoomId) return;
+if (!currentRoomId || isJoiningRoom) return;
 const activeId = applyDetectedIdentity(false);
 fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(currentRoomId)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(activeId)}&_t=${Date.now()}`, {
 cache: 'no-store'
@@ -2300,7 +2302,7 @@ roomPollInterval = setInterval(tick, 1500);
 }
 
 function pollSetupRoomStatus() {
-if (currentRoomId) return;
+if (currentRoomId || isJoiningRoom) return;
 const gameSec = document.getElementById('screen-game');
 if (!gameSec || gameSec.classList.contains('d-none')) return;
 
@@ -2341,7 +2343,7 @@ currentRoomId = room.room_id;
 renderWaitActiveScreen(room, noticeMsg || 'Please wait until this game ends; you will start in the next round.');
 stopRoomPolling();
 roomPollInterval = setInterval(() => {
-if (!currentRoomId) return;
+if (!currentRoomId || isJoiningRoom) return;
 const activeId = applyDetectedIdentity(false);
 fetch(`api.php?action=get_room_state&room_id=${encodeURIComponent(room.room_id)}&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(activeId)}&_t=${Date.now()}`, {
 cache: 'no-store'
@@ -2370,7 +2372,9 @@ leaveToSetup();
 }
 
 function joinSelectedTable(attempt = 1) {
-const activeId = applyDetectedIdentity(true);
+if (isJoiningRoom && attempt === 1) return;
+
+const activeId = applyDetectedIdentity(false);
 if (!activeId) {
 alert('Could not detect your Telegram ID. Please reopen Play Bingo from the bot menu.');
 return;
@@ -2379,6 +2383,9 @@ if (selectedCartelaNumbers.length === 0) {
 alert('Please select at least 1 cartela before playing.');
 return;
 }
+
+isJoiningRoom = true;
+stopRoomPolling();
 
 const playBtn = document.getElementById('play-btn');
 if (playBtn) {
@@ -2396,8 +2403,17 @@ formData.append('stake', selectedStake);
 formData.append('cartela_numbers', selectedCartelaNumbers.join(','));
 if (referrerId) formData.append('referrer_id', referrerId);
 
-fetch('api.php', { method: 'POST', body: formData, cache: 'no-store' })
+const controller = new AbortController();
+const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+fetch('api.php', {
+method: 'POST',
+body: formData,
+cache: 'no-store',
+signal: controller.signal
+})
 .then(async (r) => {
+clearTimeout(timeoutId);
 const rawText = await r.text();
 try {
 return JSON.parse(rawText);
@@ -2406,6 +2422,7 @@ throw new Error(`Server response (${r.status}): ${rawText.slice(0, 140) || 'Empt
 }
 })
 .then(data => {
+isJoiningRoom = false;
 if (playBtn) {
 playBtn.disabled = false;
 updatePlayButtonLabel();
@@ -2441,15 +2458,21 @@ winnerModalShownForRoom = null;
 startRoomPolling(data.room_id);
 })
 .catch(err => {
+clearTimeout(timeoutId);
 if (attempt < 2) {
-setTimeout(() => joinSelectedTable(attempt + 1), 600);
+setTimeout(() => joinSelectedTable(attempt + 1), 800);
 return;
 }
+isJoiningRoom = false;
 if (playBtn) {
 playBtn.disabled = false;
 updatePlayButtonLabel();
 }
-alert(err && err.message ? err.message : 'Network error while joining table.');
+const detail = (err && err.name === 'AbortError')
+? 'Request timed out while joining table.'
+: (err && err.message ? err.message : 'Failed to fetch');
+alert(`${detail} (ID: ${activeId})`);
+pollSetupRoomStatus();
 });
 }
 
