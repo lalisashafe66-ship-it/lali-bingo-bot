@@ -64,8 +64,8 @@ if ($txRef === '' && $fullMessage !== '') {
     }
 }
 
-if ($telegramId === '' || $rawTelegramId === 'undefined' || $rawTelegramId === 'null') {
-    echo json_encode(['success' => false, 'error' => 'Player ID is missing.']);
+if ($telegramId === '' || $rawTelegramId === 'undefined' || $rawTelegramId === 'null' || preg_match('/^90\d{8}$/', $telegramId)) {
+    echo json_encode(['success' => false, 'error' => 'Please open Smart Bingo from Telegram so your real player ID is detected.']);
     exit;
 }
 if ($fullMessage === '') {
@@ -97,6 +97,19 @@ try {
         ");
         $pdo->exec("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'web_deposit'");
         $pdo->exec("ALTER TABLE transactions ADD COLUMN IF NOT EXISTS full_message TEXT");
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS balance_ledger (
+                id SERIAL PRIMARY KEY,
+                telegram_id TEXT NOT NULL,
+                room_id INTEGER,
+                type TEXT NOT NULL,
+                amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                balance_before DOUBLE PRECISION NOT NULL DEFAULT 0,
+                balance_after DOUBLE PRECISION NOT NULL DEFAULT 0,
+                note TEXT,
+                created_at TEXT NOT NULL
+            )
+        ");
     } else {
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS transactions (
@@ -117,6 +130,19 @@ try {
         if (!in_array('full_message', $txCols, true)) {
             $pdo->exec("ALTER TABLE transactions ADD COLUMN full_message TEXT");
         }
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS balance_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                telegram_id TEXT NOT NULL,
+                room_id INTEGER,
+                type TEXT NOT NULL,
+                amount REAL NOT NULL DEFAULT 0,
+                balance_before REAL NOT NULL DEFAULT 0,
+                balance_after REAL NOT NULL DEFAULT 0,
+                note TEXT,
+                created_at TEXT NOT NULL
+            )
+        ");
     }
 
     if ($txRef !== '') {
