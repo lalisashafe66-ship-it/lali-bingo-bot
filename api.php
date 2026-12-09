@@ -299,12 +299,15 @@ function generateGameCode(int $length = 5): string {
 }
 
 function generateCartelaBoard(int $cartelaNumber): array {
-    $seed = ($cartelaNumber * 2654435761) & 0x7fffffff;
-    if ($seed === 0) $seed = 1;
+    $cartelaNumber = max(1, min(400, $cartelaNumber));
+    $state = ($cartelaNumber * 2654435761) & 0x7fffffff;
+    if ($state === 0) {
+        $state = 123456789;
+    }
 
-    $nextRand = function (int $maxExclusive) use (&$seed): int {
-        $seed = ($seed * 1103515245 + 12345) & 0x7fffffff;
-        return $seed % $maxExclusive;
+    $nextInt = static function (int $maxExclusive) use (&$state): int {
+        $state = ($state * 1664525 + 1013904223) & 0x7fffffff;
+        return $state % $maxExclusive;
     };
 
     $ranges = [
@@ -317,10 +320,15 @@ function generateCartelaBoard(int $cartelaNumber): array {
 
     $cols = [];
     foreach ($ranges as [$min, $max]) {
-        $pool = range($min, $max);
+        $pool = [];
+        for ($n = $min; $n <= $max; $n++) {
+            $pool[] = $n;
+        }
         for ($i = count($pool) - 1; $i > 0; $i--) {
-            $j = $nextRand($i + 1);
-            [$pool[$i], $pool[$j]] = [$pool[$j], $pool[$i]];
+            $j = $nextInt($i + 1);
+            $tmp = $pool[$i];
+            $pool[$i] = $pool[$j];
+            $pool[$j] = $tmp;
         }
         $cols[] = array_slice($pool, 0, 5);
     }
@@ -328,34 +336,49 @@ function generateCartelaBoard(int $cartelaNumber): array {
     $board = [];
     for ($r = 0; $r < 5; $r++) {
         for ($c = 0; $c < 5; $c++) {
-            $board[] = ($r === 2 && $c === 2) ? 0 : $cols[$c][$r];
+            $board[] = ($r === 2 && $c === 2) ? 0 : (int)$cols[$c][$r];
         }
     }
     return $board;
 }
 
 function hasWinningLine(array $board, array $calledSet): ?array {
+    if (count($board) !== 25) {
+        return null;
+    }
+
     $lines = [
-        [0,1,2,3,4], [5,6,7,8,9], [10,11,12,13,14], [15,16,17,18,19], [20,21,22,23,24],
-        [0,5,10,15,20], [1,6,11,16,21], [2,7,12,17,22], [3,8,13,18,23], [4,9,14,19,24],
-        [0,6,12,18,24], [4,8,12,16,20],
-        [0,4,20,24],
+        [0, 1, 2, 3, 4],
+        [5, 6, 7, 8, 9],
+        [10, 11, 12, 13, 14],
+        [15, 16, 17, 18, 19],
+        [20, 21, 22, 23, 24],
+        [0, 5, 10, 15, 20],
+        [1, 6, 11, 16, 21],
+        [2, 7, 12, 17, 22],
+        [3, 8, 13, 18, 23],
+        [4, 9, 14, 19, 24],
+        [0, 6, 12, 18, 24],
+        [4, 8, 12, 16, 20],
     ];
 
     foreach ($lines as $line) {
-        $ok = true;
+        $complete = true;
         foreach ($line as $idx) {
-            if ($idx === 12) continue;
+            if ($idx === 12) {
+                continue;
+            }
             $val = (int)($board[$idx] ?? -1);
             if (!isset($calledSet[$val])) {
-                $ok = false;
+                $complete = false;
                 break;
             }
         }
-        if ($ok) {
+        if ($complete) {
             return $line;
         }
     }
+
     return null;
 }
 
@@ -452,7 +475,7 @@ function sendWinnerCongratulations(
     }
     $namesHeadline = implode(' &amp; ', $winnerNamesEscaped);
 
-    $summaryLine = "🎉 <b>Congratulations {$namesHeadline}!</b> You closed a line or 4 corners in Game <b>#{$safeGame}</b> and won <b>{$shareStr} ETB</b> (80% Derash of {$poolStr} ETB; 20% commission)!";
+    $summaryLine = "🎉 <b>Congratulations {$namesHeadline}!</b> You closed a line in Game <b>#{$safeGame}</b> and won <b>{$shareStr} ETB</b> (80% Derash of {$poolStr} ETB; 20% commission)!";
 
     foreach ($winners as $w) {
         $tid = trim((string)($w['telegram_id'] ?? ''));
@@ -462,7 +485,7 @@ function sendWinnerCongratulations(
         $cartelaLine = $cartelaNo > 0 ? "\n• <b>Winning Cartela:</b> #{$cartelaNo}" : "";
         $msg = "🏆 <b>BINGO CLOSED — CONGRATULATIONS!</b>\n\n"
             . "Congratulations, <b>{$pName}</b>! 🎉\n"
-            . "You closed a winning line or 4 corners in Game <b>#{$safeGame}</b>!{$cartelaLine}\n"
+            . "You closed a winning line in Game <b>#{$safeGame}</b>!{$cartelaLine}\n"
             . "• <b>Derash Prize Awarded:</b> <b>+{$shareStr} ETB</b>";
         sendTelegramMessage($token, $tid, $msg);
     }
@@ -495,6 +518,9 @@ function finalizeRoomWinners(PDO $pdo, array $room, array $winners): array {
             continue;
         }
         $seenIds[$tid] = true;
+        $cn = max(1, min(400, (int)($w['cartela_number'] ?? 1)));
+        $w['cartela_number'] = $cn;
+        $w['board'] = generateCartelaBoard($cn);
         $w['name'] = resolvePlayerDisplayName($pdo, $tid, (string)($w['name'] ?? ''));
         $deduped[] = $w;
         if (count($deduped) >= 2) {
@@ -638,7 +664,7 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
         foreach ($entries as $entry) {
             $tid = (string)($entry['telegram_id'] ?? '');
             if ($tid === '') continue;
-            $cn = max(1, (int)($entry['player_number'] ?? 1));
+            $cn = max(1, min(400, (int)($entry['player_number'] ?? 1)));
             $playerBoards[] = [
                 'telegram_id'    => $tid,
                 'name'           => resolvePlayerDisplayName($pdo, $tid, (string)($entry['first_name'] ?? '')),
