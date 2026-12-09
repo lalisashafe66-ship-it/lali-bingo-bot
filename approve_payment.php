@@ -6,7 +6,7 @@ require_once __DIR__ . '/db.php';
 header('Content-Type: application/json; charset=utf-8');
 
 $token   = trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: getenv('BOT_TOKEN') ?: ''));
-$adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '730967613'));
+$adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '710967613'));
 
 function tgApi(string $token, string $method, array $payload): array {
     if ($token === '') {
@@ -76,7 +76,7 @@ function approveDepositById(PDO $pdo, int $txId): array {
             return ['ok' => false, 'already_processed' => true, 'status' => $status];
         }
 
-        $playerId = trim((string)($tx['telegram_id'] ?? ''));
+        $playerId = preg_replace('/\D+/', '', trim((string)($tx['telegram_id'] ?? ''))) ?? '';
         $amount   = round((float)($tx['amount'] ?? 0), 2);
         if ($playerId === '' || $amount <= 0) {
             throw new RuntimeException("Invalid player_id or amount on transaction #{$txId}");
