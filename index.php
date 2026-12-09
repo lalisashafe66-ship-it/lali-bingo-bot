@@ -525,6 +525,7 @@ cursor: pointer;
 }
 
 .btn-gold:hover { background: var(--accent-gold-hover); }
+.btn-gold:disabled { opacity: 0.65; cursor: not-allowed; }
 
 .btn-secondary-dark {
 background: var(--bg-card-soft);
@@ -1786,6 +1787,7 @@ return `
 
 function updatePlayButtonLabel() {
 const btn = document.getElementById('play-btn');
+if (!btn) return;
 btn.textContent = selectedCartelaNumbers.length > 0
 ? `Play Bingo (${selectedStake * selectedCartelaNumbers.length} ETB)`
 : 'Play Bingo';
@@ -2367,7 +2369,7 @@ leaveToSetup();
 }, 1500);
 }
 
-function joinSelectedTable() {
+function joinSelectedTable(attempt = 1) {
 const activeId = applyDetectedIdentity(true);
 if (!activeId) {
 alert('Could not detect your Telegram ID. Please reopen Play Bingo from the bot menu.');
@@ -2376,6 +2378,12 @@ return;
 if (selectedCartelaNumbers.length === 0) {
 alert('Please select at least 1 cartela before playing.');
 return;
+}
+
+const playBtn = document.getElementById('play-btn');
+if (playBtn) {
+playBtn.disabled = true;
+playBtn.textContent = attempt > 1 ? 'Retrying...' : 'Joining...';
 }
 
 const tgUsername = (user && user.username) ? user.username : '';
@@ -2388,9 +2396,20 @@ formData.append('stake', selectedStake);
 formData.append('cartela_numbers', selectedCartelaNumbers.join(','));
 if (referrerId) formData.append('referrer_id', referrerId);
 
-fetch('api.php', { method: 'POST', body: formData })
-.then(r => r.json())
+fetch('api.php', { method: 'POST', body: formData, cache: 'no-store' })
+.then(async (r) => {
+const rawText = await r.text();
+try {
+return JSON.parse(rawText);
+} catch (_) {
+throw new Error(`Server response (${r.status}): ${rawText.slice(0, 140) || 'Empty response'}`);
+}
+})
 .then(data => {
+if (playBtn) {
+playBtn.disabled = false;
+updatePlayButtonLabel();
+}
 if (data.telegram_id) setCanonicalUserId(data.telegram_id);
 if (data.already_started && data.room) {
 startWaitForActiveGame(data.room, data.error || 'Please wait until this game ends; you will start in the next round.');
@@ -2421,7 +2440,17 @@ lastAnnouncedNumber = null;
 winnerModalShownForRoom = null;
 startRoomPolling(data.room_id);
 })
-.catch(() => alert('Network error while joining table.'));
+.catch(err => {
+if (attempt < 2) {
+setTimeout(() => joinSelectedTable(attempt + 1), 600);
+return;
+}
+if (playBtn) {
+playBtn.disabled = false;
+updatePlayButtonLabel();
+}
+alert(err && err.message ? err.message : 'Network error while joining table.');
+});
 }
 
 function requestWithdrawal() {
