@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+set_time_limit(15);
+
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST');
@@ -67,6 +69,46 @@ function resetAbortedTransaction(PDO $pdo): void {
             break;
         }
     }
+}
+
+function ensureSchemaOnce(PDO $pdo, bool $pgsql): void {
+    $flagFile = sys_get_temp_dir() . '/smart_bingo_schema_v1.ok';
+    if (is_file($flagFile)) {
+        return;
+    }
+
+    $existingCols = getColumnNames($pdo, 'rooms');
+    $roomMigrations = $pgsql ? [
+        'game_code' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS game_code TEXT",
+        'starts_at' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS starts_at BIGINT",
+        'started_at' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS started_at BIGINT",
+        'draw_pool_json' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS draw_pool_json TEXT",
+        'called_numbers_json' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS called_numbers_json TEXT DEFAULT '[]'",
+        'winners_json' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS winners_json TEXT DEFAULT '[]'",
+    ] : [
+        'game_code' => "ALTER TABLE rooms ADD COLUMN game_code TEXT",
+        'starts_at' => "ALTER TABLE rooms ADD COLUMN starts_at INTEGER",
+        'started_at' => "ALTER TABLE rooms ADD COLUMN started_at INTEGER",
+        'draw_pool_json' => "ALTER TABLE rooms ADD COLUMN draw_pool_json TEXT",
+        'called_numbers_json' => "ALTER TABLE rooms ADD COLUMN called_numbers_json TEXT DEFAULT '[]'",
+        'winners_json' => "ALTER TABLE rooms ADD COLUMN winners_json TEXT DEFAULT '[]'",
+    ];
+
+    foreach ($roomMigrations as $col => $sql) {
+        if (!in_array($col, $existingCols, true)) {
+            $pdo->exec($sql);
+        }
+    }
+
+    $rpCols = getColumnNames($pdo, 'room_players');
+    if (!in_array('first_name', $rpCols, true)) {
+        $pdo->exec("ALTER TABLE room_players ADD COLUMN " . ($pgsql ? "IF NOT EXISTS " : "") . "first_name TEXT");
+    }
+    if (!in_array('stake_paid', $rpCols, true)) {
+        $pdo->exec("ALTER TABLE room_players ADD COLUMN " . ($pgsql ? "IF NOT EXISTS " : "") . "stake_paid " . ($pgsql ? "DOUBLE PRECISION" : "REAL") . " DEFAULT 0");
+    }
+
+    @file_put_contents($flagFile, '1');
 }
 
 function insertRoomCompat(PDO $pdo, string $code, float $stake, int $now, int $startsAt, string $poolJson): ?array {
@@ -195,37 +237,7 @@ try {
     $pdo = getBingoPdo();
     resetAbortedTransaction($pdo);
     $pgsql = isPgsql($pdo);
-
-    $existingCols = getColumnNames($pdo, 'rooms');
-    $roomMigrations = $pgsql ? [
-        'game_code' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS game_code TEXT",
-        'starts_at' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS starts_at BIGINT",
-        'started_at' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS started_at BIGINT",
-        'draw_pool_json' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS draw_pool_json TEXT",
-        'called_numbers_json' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS called_numbers_json TEXT DEFAULT '[]'",
-        'winners_json' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS winners_json TEXT DEFAULT '[]'",
-    ] : [
-        'game_code' => "ALTER TABLE rooms ADD COLUMN game_code TEXT",
-        'starts_at' => "ALTER TABLE rooms ADD COLUMN starts_at INTEGER",
-        'started_at' => "ALTER TABLE rooms ADD COLUMN started_at INTEGER",
-        'draw_pool_json' => "ALTER TABLE rooms ADD COLUMN draw_pool_json TEXT",
-        'called_numbers_json' => "ALTER TABLE rooms ADD COLUMN called_numbers_json TEXT DEFAULT '[]'",
-        'winners_json' => "ALTER TABLE rooms ADD COLUMN winners_json TEXT DEFAULT '[]'",
-    ];
-
-    foreach ($roomMigrations as $col => $sql) {
-        if (!in_array($col, $existingCols, true)) {
-            $pdo->exec($sql);
-        }
-    }
-
-    $rpCols = getColumnNames($pdo, 'room_players');
-    if (!in_array('first_name', $rpCols, true)) {
-        $pdo->exec("ALTER TABLE room_players ADD COLUMN " . ($pgsql ? "IF NOT EXISTS " : "") . "first_name TEXT");
-    }
-    if (!in_array('stake_paid', $rpCols, true)) {
-        $pdo->exec("ALTER TABLE room_players ADD COLUMN " . ($pgsql ? "IF NOT EXISTS " : "") . "stake_paid " . ($pgsql ? "DOUBLE PRECISION" : "REAL") . " DEFAULT 0");
-    }
+    ensureSchemaOnce($pdo, $pgsql);
 } catch (Throwable $e) {
     if (isset($pdo) && $pdo instanceof PDO) {
         resetAbortedTransaction($pdo);
@@ -1004,9 +1016,8 @@ elseif ($action === 'join_room') {
         $activeRoom = $activeStmt->fetch(PDO::FETCH_ASSOC);
 
         if ($activeRoom) {
-            $syncedActive = syncRoomLifecycle($pdo, $activeRoom);
-            if (($syncedActive['status'] ?? '') === 'active') {
-                $activePayload = buildRoomPayload($pdo, $syncedActive);
+            $activePayload = buildRoomPayload($pdo, $activeRoom);
+            if (($activePayload['status'] ?? '') === 'active') {
                 echo json_encode([
                     'success' => false,
                     'already_started' => true,
@@ -1124,20 +1135,13 @@ elseif ($action === 'join_room') {
 
         logBalanceChange($pdo, $telegramId, $roomId, 'stake_deduct', -$totalFee, $currentBalance, $newBalance, "Joined Game " . ($room['game_code'] ?? $roomId) . " (" . count($cartelaNumbers) . " cartela)");
 
-        $refreshedRoomStmt = $pdo->prepare("SELECT * FROM rooms WHERE id = ? LIMIT 1");
-        $refreshedRoomStmt->execute([$roomId]);
-        $refreshedRoom = $refreshedRoomStmt->fetch(PDO::FETCH_ASSOC) ?: $room;
-
-        $payload = buildRoomPayload($pdo, $refreshedRoom);
         echo json_encode([
             'success' => true,
             'telegram_id' => $telegramId,
             'room_id' => $roomId,
+            'game_code' => $room['game_code'] ?? '',
             'cartela_numbers' => $cartelaNumbers,
-            'total_players' => $payload['players_count'],
-            'prize_pool' => $payload['derash'],
             'new_balance' => $newBalance,
-            'room' => $payload,
         ]);
     } catch (Throwable $e) {
         resetAbortedTransaction($pdo);
