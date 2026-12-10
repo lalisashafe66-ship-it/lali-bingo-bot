@@ -580,7 +580,7 @@ function notifyAdminReferral(
     }
 
     $maxReferrals = defined('MAX_REFERRALS_PER_USER') ? MAX_REFERRALS_PER_USER : 2;
-    $maxBonusCap = round($maxReferrals * 5.00, 2); // 10.00 ETB max for first 2 referrals
+    $maxBonusCap = round($maxReferrals * 5.00, 2);
 
     if ($newInvites > $maxReferrals) {
         $bonusLine = "Referral Bonus: +0.00 ETB (Max " . number_format($maxBonusCap, 2) . " ETB reached for first {$maxReferrals} players)";
@@ -1216,10 +1216,16 @@ function applyJoinReferralBonus(
     }
 }
 
-function buildMainMenuKeyboard(string $webAppUrl, bool $isAdmin): array {
+function buildMainMenuKeyboard(string $webAppUrl, bool $isAdmin, int $userId = 0): array {
+    $playUrl = $webAppUrl;
+    if ($userId > 0) {
+        $sep = str_contains($playUrl, '?') ? '&' : '?';
+        $playUrl .= $sep . 'telegram_id=' . $userId;
+    }
+
     $rows = [
         [
-            ['text' => 'Play Bingo', 'web_app' => ['url' => $webAppUrl]],
+            ['text' => 'Play Bingo', 'web_app' => ['url' => $playUrl]],
             ['text' => 'My Balance'],
         ],
         [
@@ -2124,7 +2130,7 @@ $isAdmin = ($adminId !== '' && (string)$userId === $adminId);
 $reply = null;
 $parseMode = '';
 $inlineMarkup = null;
-$replyMarkup = buildMainMenuKeyboard($webAppUrl, $isAdmin);
+$replyMarkup = buildMainMenuKeyboard($webAppUrl, $isAdmin, $userId);
 
 try {
     $pdo = getBingoPdo();
