@@ -1420,6 +1420,7 @@ return telegramId;
 
 let balance = 0.00;
 let balanceSyncSeq = 0;
+let appliedBalanceSeq = 0;
 let selectedStake = 10;
 let selectedCartelaNumbers = [];
 let lastJoinedCartelas = [];
@@ -1504,6 +1505,73 @@ label.style.color = autoMode ? '#4ade80' : '#ff8c00';
 }
 }
 
+function updateBalanceUI(newBal) {
+const parsed = Number(newBal);
+balance = Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : 0.00;
+const formatted = `${balance.toFixed(2)} ETB`;
+['balance-display', 'wallet-balance', 'wallet-withdrawable', 'lobby-player-balance', 'play-player-balance']
+.forEach(id => {
+const el = document.getElementById(id);
+if (el) el.textContent = formatted;
+});
+}
+
+function applyServerBalance(rawBal, seq = null) {
+if (rawBal === undefined || rawBal === null || rawBal === '') return;
+const parsed = Number(rawBal);
+if (!Number.isFinite(parsed)) return;
+
+if (typeof seq === 'number') {
+if (seq < appliedBalanceSeq) return;
+appliedBalanceSeq = seq;
+} else {
+appliedBalanceSeq = Math.max(appliedBalanceSeq, ++balanceSyncSeq);
+}
+
+updateBalanceUI(parsed);
+}
+
+function syncBalance() {
+if (isJoiningRoom) return;
+const requestId = normalizeUserId(getUserId() || telegramId);
+if (!requestId) return;
+setCanonicalUserId(requestId);
+
+const seq = ++balanceSyncSeq;
+const tgUsername = (user && user.username) ? user.username : '';
+const params = new URLSearchParams({
+action: 'get_balance',
+telegram_id: requestId,
+first_name: playerName,
+username: tgUsername,
+_t: String(Date.now())
+});
+if (referrerId) {
+params.set('referrer_id', referrerId);
+}
+fetch(`api.php?${params.toString()}`, {
+cache: 'no-store'
+})
+.then(r => r.json())
+.then(d => {
+if (seq < appliedBalanceSeq) return;
+
+if (d.telegram_id) {
+const normServerId = normalizeUserId(d.telegram_id);
+if (normServerId && !isGuestUserId(normServerId) && normServerId !== requestId) {
+setCanonicalUserId(normServerId);
+syncBalance();
+return;
+}
+}
+
+if (d.success && d.balance !== undefined && d.balance !== null) {
+applyServerBalance(d.balance, seq);
+}
+})
+.catch(() => {});
+}
+
 function refreshCurrentGameState() {
 const activeId = applyDetectedIdentity(true);
 if (currentRoomId) {
@@ -1513,8 +1581,7 @@ cache: 'no-store'
 .then(r => r.json())
 .then(data => {
 if (data.player_balance !== undefined && data.player_balance !== null) {
-balanceSyncSeq++;
-updateBalanceUI(data.player_balance);
+applyServerBalance(data.player_balance);
 }
 if (!data.success || !data.room) return;
 const room = data.room;
@@ -1987,51 +2054,6 @@ playCalledNumberFallbackTone(letter, number);
 }
 }
 
-function updateBalanceUI(newBal) {
-const parsed = Number(newBal);
-balance = Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : 0.00;
-const formatted = `${balance.toFixed(2)} ETB`;
-['balance-display', 'wallet-balance', 'wallet-withdrawable', 'lobby-player-balance', 'play-player-balance']
-.forEach(id => {
-const el = document.getElementById(id);
-if (el) el.textContent = formatted;
-});
-}
-
-function syncBalance() {
-if (isJoiningRoom) return;
-const requestId = normalizeUserId(getUserId() || telegramId);
-if (!requestId) return;
-setCanonicalUserId(requestId);
-const seq = ++balanceSyncSeq;
-const tgUsername = (user && user.username) ? user.username : '';
-const params = new URLSearchParams({
-action: 'get_balance',
-telegram_id: requestId,
-first_name: playerName,
-username: tgUsername,
-_t: String(Date.now())
-});
-if (referrerId) {
-params.set('referrer_id', referrerId);
-}
-fetch(`api.php?${params.toString()}`, {
-cache: 'no-store'
-})
-.then(r => r.json())
-.then(d => {
-if (seq !== balanceSyncSeq) return;
-if (d.telegram_id) {
-const resolvedId = setCanonicalUserId(d.telegram_id);
-if (resolvedId && resolvedId !== requestId) return;
-}
-if (d.success && d.balance !== undefined && d.balance !== null) {
-updateBalanceUI(d.balance);
-}
-})
-.catch(() => {});
-}
-
 function renderHorizontalMasterBoard(containerId, calledSet, latestNum) {
 const container = document.getElementById(containerId);
 if (!container) return;
@@ -2085,7 +2107,6 @@ const cls = 'bingo-cell' +
 (isWinCell ? ' win-highlight' : (isFree ? ' free' : (isMarked ? ' marked' : (isHintCell ? ' hint-ready' : ''))));
 return `<div class="${cls}">${isFree ? '★' : num}</div>`;
 }).join('');
-
 return `
 <div class="light-cartela-box${winLine ? ' has-win' : ''}">
 <div class="top-stripe"></div>
@@ -2266,8 +2287,7 @@ if (data.telegram_id && !isGuestUserId(data.telegram_id)) {
 setCanonicalUserId(data.telegram_id);
 }
 if (data.player_balance !== undefined && data.player_balance !== null) {
-balanceSyncSeq++;
-updateBalanceUI(data.player_balance);
+applyServerBalance(data.player_balance);
 }
 if (!data.success || !data.room) return;
 const room = data.room;
@@ -2316,8 +2336,7 @@ if (data.telegram_id && !isGuestUserId(data.telegram_id)) {
 setCanonicalUserId(data.telegram_id);
 }
 if (data.player_balance !== undefined && data.player_balance !== null) {
-balanceSyncSeq++;
-updateBalanceUI(data.player_balance);
+applyServerBalance(data.player_balance);
 }
 if (!data.success) return;
 if (data.room && data.room.status === 'waiting') {
@@ -2354,8 +2373,7 @@ if (data.telegram_id && !isGuestUserId(data.telegram_id)) {
 setCanonicalUserId(data.telegram_id);
 }
 if (data.player_balance !== undefined && data.player_balance !== null) {
-balanceSyncSeq++;
-updateBalanceUI(data.player_balance);
+applyServerBalance(data.player_balance);
 }
 if (!data.success || !data.room) {
 leaveToSetup();
@@ -2447,8 +2465,7 @@ return;
 
 lastJoinedCartelas = [...selectedCartelaNumbers];
 if (data.new_balance !== undefined && data.new_balance !== null) {
-balanceSyncSeq++;
-updateBalanceUI(data.new_balance);
+applyServerBalance(data.new_balance);
 } else {
 syncBalance();
 }
@@ -2504,8 +2521,7 @@ fetch('api.php', { method: 'POST', body: formData })
 .then(data => {
 if (data.success) {
 if (data.telegram_id) setCanonicalUserId(data.telegram_id);
-balanceSyncSeq++;
-updateBalanceUI(data.new_balance);
+applyServerBalance(data.new_balance);
 alert(data.message || 'Withdrawal requested!');
 } else {
 alert(data.error || 'Withdrawal failed.');
