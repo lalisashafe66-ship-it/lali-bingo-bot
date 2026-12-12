@@ -2389,6 +2389,55 @@ leaveToSetup();
 }, 1500);
 }
 
+function recoverJoinedRoomAfterTimeout(activeId, chosenCartelas, playBtn) {
+const finishUi = () => {
+isJoiningRoom = false;
+if (playBtn) {
+playBtn.disabled = false;
+updatePlayButtonLabel();
+}
+};
+
+fetch(
+`api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(activeId)}&_t=${Date.now()}`,
+{ cache: 'no-store' }
+)
+.then(r => r.json())
+.then(data => {
+if (data && data.player_balance !== undefined && data.player_balance !== null) {
+applyServerBalance(data.player_balance);
+}
+if (data && data.success && data.room && data.room.room_id) {
+const room = data.room;
+const taken = Array.isArray(room.taken_cartelas) ? room.taken_cartelas.map(Number) : [];
+const matchedCartelas = chosenCartelas.filter(n => taken.includes(Number(n)));
+if (matchedCartelas.length > 0 || room.status === 'waiting' || room.status === 'active') {
+const joinedList = matchedCartelas.length > 0 ? matchedCartelas : chosenCartelas;
+lastJoinedCartelas = [...joinedList];
+initActivePlayCartelas(joinedList);
+lastAnnouncedNumber = null;
+winnerModalShownForRoom = null;
+finishUi();
+startRoomPolling(room.room_id);
+return true;
+}
+}
+return false;
+})
+.then(recovered => {
+if (!recovered) {
+finishUi();
+alert(`Request timed out while joining table. (ID: ${activeId})`);
+pollSetupRoomStatus();
+}
+})
+.catch(() => {
+finishUi();
+alert(`Request timed out while joining table. (ID: ${activeId})`);
+pollSetupRoomStatus();
+});
+}
+
 function joinSelectedTable(attempt = 1) {
 if (isJoiningRoom && attempt === 1) return;
 
@@ -2402,6 +2451,7 @@ alert('Please select at least 1 cartela before playing.');
 return;
 }
 
+const chosenSnapshot = [...selectedCartelaNumbers];
 isJoiningRoom = true;
 stopRoomPolling();
 
@@ -2418,11 +2468,11 @@ formData.append('telegram_id', activeId);
 formData.append('first_name', playerName);
 formData.append('username', tgUsername);
 formData.append('stake', selectedStake);
-formData.append('cartela_numbers', selectedCartelaNumbers.join(','));
+formData.append('cartela_numbers', chosenSnapshot.join(','));
 if (referrerId) formData.append('referrer_id', referrerId);
 
 const controller = new AbortController();
-const timeoutId = setTimeout(() => controller.abort(), 18000);
+const timeoutId = setTimeout(() => controller.abort(), 25000);
 
 fetch('api.php', {
 method: 'POST',
@@ -2463,19 +2513,26 @@ pollSetupRoomStatus();
 return;
 }
 
-lastJoinedCartelas = [...selectedCartelaNumbers];
+const finalCartelas = Array.isArray(data.cartela_numbers) && data.cartela_numbers.length > 0
+? data.cartela_numbers.map(Number)
+: chosenSnapshot;
+lastJoinedCartelas = [...finalCartelas];
 if (data.new_balance !== undefined && data.new_balance !== null) {
 applyServerBalance(data.new_balance);
 } else {
 syncBalance();
 }
-initActivePlayCartelas(selectedCartelaNumbers);
+initActivePlayCartelas(finalCartelas);
 lastAnnouncedNumber = null;
 winnerModalShownForRoom = null;
 startRoomPolling(data.room_id);
 })
 .catch(err => {
 clearTimeout(timeoutId);
+if (err && err.name === 'AbortError') {
+recoverJoinedRoomAfterTimeout(activeId, chosenSnapshot, playBtn);
+return;
+}
 if (attempt < 2) {
 setTimeout(() => joinSelectedTable(attempt + 1), 800);
 return;
@@ -2485,9 +2542,7 @@ if (playBtn) {
 playBtn.disabled = false;
 updatePlayButtonLabel();
 }
-const detail = (err && err.name === 'AbortError')
-? 'Request timed out while joining table.'
-: (err && err.message ? err.message : 'Failed to fetch');
+const detail = (err && err.message) ? err.message : 'Failed to fetch';
 alert(`${detail} (ID: ${activeId})`);
 pollSetupRoomStatus();
 });
