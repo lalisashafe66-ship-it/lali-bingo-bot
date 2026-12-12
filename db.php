@@ -3,10 +3,14 @@ declare(strict_types=1);
 
 function getEnvConfigValue(array $keys): string
 {
-    foreach ($keys as$key) {
-        $val = trim((string)(getenv($key) ?: ($_ENV[$key] ?? $_SERVER[$key] ?? '')));
+    foreach ($keys as $key) {
+        $raw = getenv($key);
+        if ($raw === false || $raw === '') {
+            $raw = $_ENV[$key] ?? $_SERVER[$key] ?? '';
+        }
+        $val = trim((string)$raw);
         if ($val !== '') {
-            return trim($val, "\"'");
+            return trim($val, "'");
         }
     }
     return '';
@@ -18,17 +22,19 @@ function buildPgsqlDsnAndAuth(): ?array
 
     if ($url !== '') {
         $parts = parse_url($url);
-        if (!is_array($parts) \vert{}\vert{} empty($parts['host'])) {
+        if (!is_array($parts) || empty($parts['host'])) {
             throw new RuntimeException('Invalid PostgreSQL connection URL in environment.');
         }
 
-        $host = (string)$parts['host'];$port = isset($parts['port']) ? (int)$parts['port'] : 5432;
+        $host = (string)$parts['host'];
+        $port = isset($parts['port']) ? (int)$parts['port'] : 5432;
         $dbName = isset($parts['path']) ? ltrim((string)$parts['path'], '/') : '';
-        $user = isset($parts['user']) ? urldecode((string)$parts['user']) : '';$pass = isset($parts['pass']) ? urldecode((string)$parts['pass']) : '';
+        $user = isset($parts['user']) ? urldecode((string)$parts['user']) : '';
+        $pass = isset($parts['pass']) ? urldecode((string)$parts['pass']) : '';
 
         $sslMode = 'require';
         if (!empty($parts['query'])) {
-            parse_str((string)$parts['query'],$queryParams);
+            parse_str((string)$parts['query'], $queryParams);
             if (!empty($queryParams['sslmode'])) {
                 $sslMode = (string)$queryParams['sslmode'];
             }
@@ -51,8 +57,10 @@ function buildPgsqlDsnAndAuth(): ?array
     }
 
     $port = (int)(getEnvConfigValue(['PGPORT', 'DB_PORT']) ?: '5432');
-    $dbName = getEnvConfigValue(['PGDATABASE', 'DB_NAME']);$user = getEnvConfigValue(['PGUSER', 'DB_USER']);
-    $pass = getEnvConfigValue(['PGPASSWORD', 'DB_PASS']);$sslMode = getEnvConfigValue(['PGSSLMODE', 'DB_SSLMODE']) ?: 'require';
+    $dbName = getEnvConfigValue(['PGDATABASE', 'DB_NAME']);
+    $user = getEnvConfigValue(['PGUSER', 'DB_USER']);
+    $pass = getEnvConfigValue(['PGPASSWORD', 'DB_PASS']);
+    $sslMode = getEnvConfigValue(['PGSSLMODE', 'DB_SSLMODE']) ?: 'require';
 
     if ($dbName === '') {
         throw new RuntimeException('PostgreSQL database name is missing.');
@@ -71,7 +79,7 @@ function resolveBingoDbPath(): string
 
     $envPath = getEnvConfigValue(['BINGO_DB_PATH']);
     if ($envPath !== '') {
-        $candidates[] =$envPath;
+        $candidates[] = $envPath;
     }
 
     if (is_dir('/var/data')) {
@@ -85,31 +93,33 @@ function resolveBingoDbPath(): string
     $candidates[] = __DIR__ . '/smart_bingo.sqlite';
 
     $chosenPath = '';
-    foreach ($candidates as$candidate) {
+    foreach ($candidates as $candidate) {
         $dir = dirname($candidate);
         if (!is_dir($dir)) {
             @mkdir($dir, 0775, true);
         }
         if (is_dir($dir) && is_writable($dir)) {
-            $chosenPath =$candidate;
+            $chosenPath = $candidate;
             break;
         }
     }
 
-    if ($chosenPath === '') {$chosenPath = __DIR__ . '/smart_bingo.sqlite';
+    if ($chosenPath === '') {
+        $chosenPath = __DIR__ . '/smart_bingo.sqlite';
     }
 
     $tmpDb = '/tmp/smart_bingo.sqlite';
-    if ($chosenPath !==$tmpDb && is_file($tmpDb) && !is_file($chosenPath)) {
-        @copy($tmpDb,$chosenPath);
+    if ($chosenPath !== $tmpDb && is_file($tmpDb) && !is_file($chosenPath)) {
+        @copy($tmpDb, $chosenPath);
     }
 
     return $chosenPath;
 }
 
-function ensureBingoSchema(PDO $pdo, bool$isPgsql): void
+function ensureBingoSchema(PDO $pdo, bool $isPgsql): void
 {
-    if ($isPgsql) {$pdo->exec("
+    if ($isPgsql) {
+        $pdo->exec("
             CREATE TABLE IF NOT EXISTS players (
                 telegram_id TEXT PRIMARY KEY,
                 chat_id     TEXT DEFAULT '',
@@ -275,7 +285,7 @@ function getBingoPdo(): PDO
 
     $pgConfig = buildPgsqlDsnAndAuth();
     if ($pgConfig !== null) {
-        $pdo = new PDO($pgConfig['dsn'], $pgConfig['user'],$pgConfig['pass'], [
+        $pdo = new PDO($pgConfig['dsn'], $pgConfig['user'], $pgConfig['pass'], [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
@@ -285,7 +295,7 @@ function getBingoPdo(): PDO
 
     $dbPath = resolveBingoDbPath();
 
-    $pdo = new PDO('sqlite:' .$dbPath, null, null, [
+    $pdo = new PDO('sqlite:' . $dbPath, null, null, [
         PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
@@ -303,19 +313,19 @@ function getDb(): PDO
     return getBingoPdo();
 }
 
-function registerOrGetUser(int $telegramId, int$chatId, string $firstName, string$username = ''): array
+function registerOrGetUser(int $telegramId, int $chatId, string $firstName, string $username = ''): array
 {
     $pdo = getBingoPdo();
     $tid = (string)$telegramId;
     $cid = (string)$chatId;
     $now = gmdate('Y-m-d H:i:s');
 
-    $stmt =$pdo->prepare("SELECT * FROM players WHERE telegram_id = :tid LIMIT 1");
-    $stmt->execute([':tid' =>$tid]);
-    $existing =$stmt->fetch();
+    $stmt = $pdo->prepare("SELECT * FROM players WHERE telegram_id = :tid LIMIT 1");
+    $stmt->execute([':tid' => $tid]);
+    $existing = $stmt->fetch();
 
     if ($existing) {
-        $upd =$pdo->prepare("
+        $upd = $pdo->prepare("
             UPDATE players
             SET chat_id = :cid,
                 first_name = :fname,
@@ -325,25 +335,25 @@ function registerOrGetUser(int $telegramId, int$chatId, string $firstName, strin
         ");
         $upd->execute([
             ':cid'   => $cid,
-            ':fname' => $firstName !== '' ? $firstName :$existing['first_name'],
+            ':fname' => $firstName !== '' ? $firstName : $existing['first_name'],
             ':uname' => $username,
             ':now'   => $now,
             ':tid'   => $tid,
         ]);
     } else {
-        $ins =$pdo->prepare("
+        $ins = $pdo->prepare("
             INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, created_at, updated_at)
             VALUES (:tid, :cid, :fname, :uname, '', 0.0, :now, :now)
         ");
         $ins->execute([
             ':tid'   => $tid,
             ':cid'   => $cid,
-            ':fname' => $firstName !== '' ?$firstName : 'Player',
+            ':fname' => $firstName !== '' ? $firstName : 'Player',
             ':uname' => $username,
             ':now'   => $now,
         ]);
     }
 
-    $stmt->execute([':tid' =>$tid]);
+    $stmt->execute([':tid' => $tid]);
     return $stmt->fetch() ?: [];
 }
