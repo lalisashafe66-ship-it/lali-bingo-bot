@@ -1,13 +1,9 @@
 <?php
-
 declare(strict_types=1);
-
 set_time_limit(15);
-
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST');
-
 require_once __DIR__ . '/db.php';
 
 function isPgsql(PDO $pdo): bool {
@@ -18,7 +14,6 @@ function getColumnNames(PDO $pdo, string $table): array {
     if (!preg_match('/^[a-zA-Z0-9_]+$/', $table)) {
         return [];
     }
-
     if (isPgsql($pdo)) {
         $stmt = $pdo->prepare("
             SELECT column_name
@@ -28,7 +23,6 @@ function getColumnNames(PDO $pdo, string $table): array {
         $stmt->execute([$table]);
         return $stmt->fetchAll(PDO::FETCH_COLUMN, 0) ?: [];
     }
-
     return $pdo->query("PRAGMA table_info({$table})")->fetchAll(PDO::FETCH_COLUMN, 1) ?: [];
 }
 
@@ -72,26 +66,25 @@ function resetAbortedTransaction(PDO $pdo): void {
 }
 
 function ensureSchemaOnce(PDO $pdo, bool $pgsql): void {
-    $flagFile = sys_get_temp_dir() . '/smart_bingo_schema_v1.ok';
+    $flagFile = sys_get_temp_dir() . '/smart_bingo_schema_v2.ok';
     if (is_file($flagFile)) {
         return;
     }
-
     $existingCols = getColumnNames($pdo, 'rooms');
     $roomMigrations = $pgsql ? [
-        'game_code' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS game_code TEXT",
-        'starts_at' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS starts_at BIGINT",
-        'started_at' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS started_at BIGINT",
-        'draw_pool_json' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS draw_pool_json TEXT",
+        'game_code'           => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS game_code TEXT",
+        'starts_at'           => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS starts_at BIGINT",
+        'started_at'          => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS started_at BIGINT",
+        'draw_pool_json'      => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS draw_pool_json TEXT",
         'called_numbers_json' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS called_numbers_json TEXT DEFAULT '[]'",
-        'winners_json' => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS winners_json TEXT DEFAULT '[]'",
+        'winners_json'        => "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS winners_json TEXT DEFAULT '[]'",
     ] : [
-        'game_code' => "ALTER TABLE rooms ADD COLUMN game_code TEXT",
-        'starts_at' => "ALTER TABLE rooms ADD COLUMN starts_at INTEGER",
-        'started_at' => "ALTER TABLE rooms ADD COLUMN started_at INTEGER",
-        'draw_pool_json' => "ALTER TABLE rooms ADD COLUMN draw_pool_json TEXT",
+        'game_code'           => "ALTER TABLE rooms ADD COLUMN game_code TEXT",
+        'starts_at'           => "ALTER TABLE rooms ADD COLUMN starts_at INTEGER",
+        'started_at'          => "ALTER TABLE rooms ADD COLUMN started_at INTEGER",
+        'draw_pool_json'      => "ALTER TABLE rooms ADD COLUMN draw_pool_json TEXT",
         'called_numbers_json' => "ALTER TABLE rooms ADD COLUMN called_numbers_json TEXT DEFAULT '[]'",
-        'winners_json' => "ALTER TABLE rooms ADD COLUMN winners_json TEXT DEFAULT '[]'",
+        'winners_json'        => "ALTER TABLE rooms ADD COLUMN winners_json TEXT DEFAULT '[]'",
     ];
 
     foreach ($roomMigrations as $col => $sql) {
@@ -107,7 +100,6 @@ function ensureSchemaOnce(PDO $pdo, bool $pgsql): void {
     if (!in_array('stake_paid', $rpCols, true)) {
         $pdo->exec("ALTER TABLE room_players ADD COLUMN " . ($pgsql ? "IF NOT EXISTS " : "") . "stake_paid " . ($pgsql ? "DOUBLE PRECISION" : "REAL") . " DEFAULT 0");
     }
-
     @file_put_contents($flagFile, '1');
 }
 
@@ -169,11 +161,10 @@ function sendTelegramMessage(string $token, string $chatId, string $message): ar
     }
 
     $payload = [
-        'chat_id' => $chatId,
-        'text' => $message,
+        'chat_id'    => $chatId,
+        'text'       => $message,
         'parse_mode' => 'HTML',
     ];
-
     $url = "https://api.telegram.org/bot{$token}/sendMessage";
     $rawBody = false;
     $httpCode = 0;
@@ -182,12 +173,12 @@ function sendTelegramMessage(string $token, string $chatId, string $message): ar
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
         curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => $payload,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $payload,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 3,
+            CURLOPT_TIMEOUT        => 3,
             CURLOPT_CONNECTTIMEOUT => 2,
-            CURLOPT_NOSIGNAL => 1,
+            CURLOPT_NOSIGNAL       => 1,
         ]);
         $rawBody = curl_exec($ch);
         $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -198,10 +189,10 @@ function sendTelegramMessage(string $token, string $chatId, string $message): ar
     } else {
         $ctx = stream_context_create([
             'http' => [
-                'method' => 'POST',
-                'header' => "Content-Type: application/x-www-form-urlencoded\r\n",
-                'content' => http_build_query($payload),
-                'timeout' => 3,
+                'method'        => 'POST',
+                'header'        => "Content-Type: application/x-www-form-urlencoded\r\n",
+                'content'       => http_build_query($payload),
+                'timeout'       => 3,
                 'ignore_errors' => true,
             ],
         ]);
@@ -249,7 +240,10 @@ try {
 function logBalanceChange(PDO $pdo, string $telegramId, ?int $roomId, string $type, float $amount, float $before, float $after, string $note = ''): void {
     resetAbortedTransaction($pdo);
     try {
-        $stmt = $pdo->prepare("INSERT INTO balance_ledger (telegram_id, room_id, type, amount, balance_before, balance_after, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+        $stmt = $pdo->prepare("
+            INSERT INTO balance_ledger (telegram_id, room_id, type, amount, balance_before, balance_after, note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ");
         $stmt->execute([$telegramId, $roomId, $type, $amount, $before, $after, $note, gmdate('Y-m-d H:i:s')]);
     } catch (Throwable $e) {
         resetAbortedTransaction($pdo);
@@ -266,7 +260,6 @@ function givePlayerBonus(PDO $pdo, string $telegramId, float $amount, string $no
     }
 
     resetAbortedTransaction($pdo);
-
     $pdo->beginTransaction();
     try {
         $stmt = $pdo->prepare("SELECT balance, first_name FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
@@ -279,10 +272,26 @@ function givePlayerBonus(PDO $pdo, string $telegramId, float $amount, string $no
         }
 
         $before = round((float)$player['balance'], 2);
-        $after = round($before + $amount, 2);
+        $nowStr = gmdate('Y-m-d H:i:s');
 
-        $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-            ->execute([$after, gmdate('Y-m-d H:i:s'), $telegramId]);
+        if (isPgsql($pdo)) {
+            $upd = $pdo->prepare("
+                UPDATE players
+                SET balance = ROUND((balance + ?)::numeric, 2), updated_at = ?
+                WHERE CAST(telegram_id AS TEXT) = ?
+                RETURNING balance
+            ");
+            $upd->execute([$amount, $nowStr, $telegramId]);
+            $after = round((float)($upd->fetchColumn() ?? ($before + $amount)), 2);
+        } else {
+            $upd = $pdo->prepare("
+                UPDATE players
+                SET balance = ROUND(balance + ?, 2), updated_at = ?
+                WHERE CAST(telegram_id AS TEXT) = ?
+            ");
+            $upd->execute([$amount, $nowStr, $telegramId]);
+            $after = round($before + $amount, 2);
+        }
 
         $pdo->commit();
         logBalanceChange($pdo, $telegramId, null, 'bonus', $amount, $before, $after, $note);
@@ -294,7 +303,6 @@ function givePlayerBonus(PDO $pdo, string $telegramId, float $amount, string $no
             $safeNote = htmlspecialchars($note, ENT_QUOTES, 'UTF-8');
             $formattedAmt = number_format($amount, 2);
             $formattedBal = number_format($after, 2);
-
             $userMsg = "🎁 <b>Bonus Deposited (SMART BINGO)!</b>\n\n" .
                 "• <b>Player:</b> {$safeName}\n" .
                 "• <b>Bonus Amount:</b> <b>+{$formattedAmt} ETB</b>\n" .
@@ -306,11 +314,11 @@ function givePlayerBonus(PDO $pdo, string $telegramId, float $amount, string $no
         }
 
         return [
-            'success' => true,
+            'success'     => true,
             'telegram_id' => $telegramId,
             'bonus_added' => $amount,
             'new_balance' => $after,
-            'notified' => $notified,
+            'notified'    => $notified,
         ];
     } catch (Throwable $e) {
         resetAbortedTransaction($pdo);
@@ -327,9 +335,6 @@ function generateGameCode(int $length = 5): string {
     return $code;
 }
 
-/**
- * Unsigned 32-bit PRNG (Mulberry32) so PHP and JS produce bit-for-bit identical boards.
- */
 function u32(int $v): int {
     return $v & 0xFFFFFFFF;
 }
@@ -358,7 +363,6 @@ function u32ToFloat(int $x): float {
 function generateCartelaBoard(int $cartelaNumber): array {
     $num = max(1, min(400, $cartelaNumber));
     $state = addU32(mulU32($num, 0x9E3779B9), 0x85EBCA6B);
-
     $nextInt = static function (int $maxExclusive) use (&$state): int {
         $state = addU32($state, 0x6D2B79F5);
         $t = $state;
@@ -371,7 +375,6 @@ function generateCartelaBoard(int $cartelaNumber): array {
         if ($idx >= $maxExclusive) return $maxExclusive - 1;
         return $idx;
     };
-
     $ranges = [
         [1, 15],
         [16, 30],
@@ -379,7 +382,6 @@ function generateCartelaBoard(int $cartelaNumber): array {
         [46, 60],
         [61, 75],
     ];
-
     $cols = [];
     foreach ($ranges as [$min, $max]) {
         $pool = [];
@@ -394,7 +396,6 @@ function generateCartelaBoard(int $cartelaNumber): array {
         }
         $cols[] = array_slice($pool, 0, 5);
     }
-
     $board = [];
     for ($r = 0; $r < 5; $r++) {
         for ($c = 0; $c < 5; $c++) {
@@ -408,7 +409,6 @@ function hasWinningLine(array $board, array $calledSet): ?array {
     if (count($board) !== 25) {
         return null;
     }
-
     $lines = [
         [0, 1, 2, 3, 4],
         [5, 6, 7, 8, 9],
@@ -423,7 +423,6 @@ function hasWinningLine(array $board, array $calledSet): ?array {
         [0, 6, 12, 18, 24],
         [4, 8, 12, 16, 20],
     ];
-
     foreach ($lines as $line) {
         $complete = true;
         foreach ($line as $idx) {
@@ -440,7 +439,6 @@ function hasWinningLine(array $board, array $calledSet): ?array {
             return $line;
         }
     }
-
     return null;
 }
 
@@ -449,7 +447,6 @@ function resolvePlayerDisplayName(PDO $pdo, string $telegramId, string $roomFirs
     if ($name !== '' && strcasecmp($name, 'Player') !== 0) {
         return $name;
     }
-
     if ($telegramId !== '') {
         try {
             $stmt = $pdo->prepare("SELECT first_name, username FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
@@ -469,7 +466,6 @@ function resolvePlayerDisplayName(PDO $pdo, string $telegramId, string $roomFirs
             // fallback below
         }
     }
-
     return $name !== '' ? $name : 'Player';
 }
 
@@ -485,7 +481,6 @@ function recordNonWinningPlayers(PDO $pdo, int $roomId, string $gameLabel, array
             if ($tid === '') continue;
             $stakesByPlayer[$tid] = ($stakesByPlayer[$tid] ?? 0.0) + (float)($r['player_stake'] ?? 0);
         }
-
         $winnerMap = array_flip(array_map('strval', $winnerIds));
 
         foreach ($stakesByPlayer as $tid => $stakeLost) {
@@ -497,7 +492,6 @@ function recordNonWinningPlayers(PDO $pdo, int $roomId, string $gameLabel, array
             if ($dupStmt->fetchColumn()) {
                 continue;
             }
-
             $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
             $balStmt->execute([$tid]);
             $curBal = round((float)($balStmt->fetchColumn() ?: 0), 2);
@@ -520,7 +514,6 @@ function sendWinnerCongratulations(
     if (count($winners) === 0) {
         return;
     }
-
     $token = getBotTokenEnv();
     $adminId = getAdminChatIdEnv();
     if ($token === '') {
@@ -628,15 +621,35 @@ function finalizeRoomWinners(PDO $pdo, array $room, array $winners): array {
             $checkLog = $pdo->prepare("SELECT id FROM game_winners WHERE room_id = ? AND CAST(telegram_id AS TEXT) = ? LIMIT 1");
             $checkLog->execute([$roomId, $wTid]);
             if (!$checkLog->fetchColumn()) {
+                $pdo->beginTransaction();
                 $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
                 $balStmt->execute([$wTid]);
                 $before = round((float)($balStmt->fetchColumn() ?: 0), 2);
-                $after = round($before + $sharePerWinner, 2);
+                $nowStr = gmdate('Y-m-d H:i:s');
 
-                $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-                    ->execute([$after, gmdate('Y-m-d H:i:s'), $wTid]);
+                if (isPgsql($pdo)) {
+                    $upd = $pdo->prepare("
+                        UPDATE players
+                        SET balance = ROUND((balance + ?)::numeric, 2), updated_at = ?
+                        WHERE CAST(telegram_id AS TEXT) = ?
+                        RETURNING balance
+                    ");
+                    $upd->execute([$sharePerWinner, $nowStr, $wTid]);
+                    $after = round((float)($upd->fetchColumn() ?? ($before + $sharePerWinner)), 2);
+                } else {
+                    $upd = $pdo->prepare("
+                        UPDATE players
+                        SET balance = ROUND(balance + ?, 2), updated_at = ?
+                        WHERE CAST(telegram_id AS TEXT) = ?
+                    ");
+                    $upd->execute([$sharePerWinner, $nowStr, $wTid]);
+                    $after = round($before + $sharePerWinner, 2);
+                }
+
                 $pdo->prepare("INSERT INTO game_winners (room_id, telegram_id, winner_name, prize) VALUES (?, ?, ?, ?)")
                     ->execute([$roomId, $wTid, $wName, $sharePerWinner]);
+                $pdo->commit();
+
                 logBalanceChange($pdo, $wTid, $roomId, 'win_payout', $sharePerWinner, $before, $after, "Won Game {$gameLabel}");
             }
         } catch (Throwable $payoutErr) {
@@ -676,7 +689,6 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
     }
 
     resetAbortedTransaction($pdo);
-
     $now = time();
     $status = (string)($room['status'] ?? 'waiting');
     $startsAt = (int)($room['starts_at'] ?? (($room['created_at'] ?? $now) + 15));
@@ -687,7 +699,6 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
         shuffle($pool);
     }
     $pool = array_values(array_map('intval', $pool));
-
     $drawIntervalSec = 2.0;
 
     if ($status === 'waiting' && $now >= $startsAt) {
@@ -824,27 +835,26 @@ function buildRoomPayload(PDO $pdo, array $room): array {
     $roundSecondsLeft = ($room['status'] === 'active') ? max(0, 150 - ($now - $startedAt)) : 0;
 
     return [
-        'room_id' => (int)$room['id'],
-        'game_code' => $room['game_code'] ?: '1T6BX',
-        'stake' => (float)$room['stake'],
-        'status' => $room['status'],
+        'room_id'            => (int)$room['id'],
+        'game_code'          => $room['game_code'] ?: '1T6BX',
+        'stake'              => (float)$room['stake'],
+        'status'             => $room['status'],
         'lobby_seconds_left' => $lobbySecondsLeft,
         'round_seconds_left' => $roundSecondsLeft,
-        'players_count' => $playersCount,
-        'cartelas_count' => count($takenCartelas),
-        'taken_cartelas' => array_values(array_unique($takenCartelas)),
-        'bet' => $totalStakes,
-        'derash' => $derash,
-        'commission' => $commission,
-        'bonus' => 0,
-        'calls_count' => count($called),
-        'called_numbers' => $called,
-        'winners' => $winners,
+        'players_count'      => $playersCount,
+        'cartelas_count'     => count($takenCartelas),
+        'taken_cartelas'     => array_values(array_unique($takenCartelas)),
+        'bet'                => $totalStakes,
+        'derash'             => $derash,
+        'commission'         => $commission,
+        'bonus'              => 0,
+        'calls_count'        => count($called),
+        'called_numbers'     => $called,
+        'winners'            => $winners,
     ];
 }
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
-
 resetAbortedTransaction($pdo);
 
 if ($action === 'get_balance') {
@@ -935,9 +945,9 @@ elseif ($action === 'get_room_state') {
 
     if (!$room) {
         echo json_encode([
-            'success' => true,
-            'telegram_id' => $telegramId,
-            'room' => null,
+            'success'        => true,
+            'telegram_id'    => $telegramId,
+            'room'           => null,
             'player_balance' => $playerBalance,
         ]);
         exit;
@@ -945,9 +955,9 @@ elseif ($action === 'get_room_state') {
 
     $payload = buildRoomPayload($pdo, $room);
     echo json_encode([
-        'success' => true,
-        'telegram_id' => $telegramId,
-        'room' => $payload,
+        'success'        => true,
+        'telegram_id'    => $telegramId,
+        'room'           => $payload,
         'player_balance' => $playerBalance,
     ]);
 }
@@ -987,11 +997,10 @@ elseif ($action === 'join_room') {
 
     $totalFee = round($stake * count($cartelaNumbers), 2);
     $stepTag = 'init';
-
     resetAbortedTransaction($pdo);
 
     try {
-        $stepTag = 'check_active';
+        $stepTag = 'cleanup_stale_rooms';
         $pdo->prepare("
             UPDATE rooms
             SET status = 'finished', winners_json = COALESCE(winners_json, '[]')
@@ -1003,6 +1012,7 @@ elseif ($action === 'join_room') {
               )
         ")->execute([$stake, time() - 180]);
 
+        $stepTag = 'check_active';
         $activeStmt = $pdo->prepare("
             SELECT r.*
             FROM rooms r
@@ -1019,10 +1029,10 @@ elseif ($action === 'join_room') {
             $activePayload = buildRoomPayload($pdo, $activeRoom);
             if (($activePayload['status'] ?? '') === 'active') {
                 echo json_encode([
-                    'success' => false,
+                    'success'         => false,
                     'already_started' => true,
-                    'room' => $activePayload,
-                    'error' => 'Please wait until this game ends; you will start in the next round.',
+                    'room'            => $activePayload,
+                    'error'           => 'Please wait until this game ends; you will start in the next round.',
                 ]);
                 exit;
             }
@@ -1036,38 +1046,27 @@ elseif ($action === 'join_room') {
         $effectiveName = ($rawFirstName !== '' && strcasecmp($rawFirstName, 'Player') !== 0)
             ? $rawFirstName
             : ($rawUsername !== '' ? $rawUsername : ($rawFirstName !== '' ? $rawFirstName : 'Player'));
-
         $nowTs = gmdate('Y-m-d H:i:s');
 
         if (!$player) {
-            $stepTag = 'insert_player';
-            $initialBal = 0.00;
-            $pTidType = getColumnType($pdo, 'players', 'telegram_id');
-            $pTidVal = normalizeIdForColumn($telegramId, $pTidType);
-            $ins = $pdo->prepare("INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, created_at, updated_at) VALUES (?, ?, ?, ?, 'WebUser', ?, ?, ?)");
-            $ins->execute([$pTidVal, $pTidVal, $effectiveName, $rawUsername, $initialBal, $nowTs, $nowTs]);
-            $currentBalance = $initialBal;
-        } else {
-            $currentBalance = round((float)$player['balance'], 2);
-            $existingFirst = trim((string)($player['first_name'] ?? ''));
-            if ($rawFirstName !== '' && strcasecmp($rawFirstName, 'Player') !== 0 && $existingFirst !== $rawFirstName) {
-                $stepTag = 'update_player_name';
-                $pdo->prepare("UPDATE players SET first_name = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")->execute([$rawFirstName, $nowTs, $telegramId]);
-                $effectiveName = $rawFirstName;
-            } elseif ($existingFirst !== '' && strcasecmp($existingFirst, 'Player') !== 0) {
-                $effectiveName = $existingFirst;
-            } elseif ($rawUsername !== '') {
-                $effectiveName = $rawUsername;
-            }
-            if ($rawUsername !== '') {
-                $stepTag = 'update_player_username';
-                $pdo->prepare("UPDATE players SET username = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")->execute([$rawUsername, $nowTs, $telegramId]);
-            }
-        }
-
-        if ($currentBalance < $totalFee) {
             echo json_encode(['success' => false, 'error' => 'Insufficient balance! Please deposit first via Wallet -> Deposit.']);
             exit;
+        }
+
+        $existingFirst = trim((string)($player['first_name'] ?? ''));
+        if ($rawFirstName !== '' && strcasecmp($rawFirstName, 'Player') !== 0 && $existingFirst !== $rawFirstName) {
+            $pdo->prepare("UPDATE players SET first_name = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
+                ->execute([$rawFirstName, $nowTs, $telegramId]);
+            $effectiveName = $rawFirstName;
+        } elseif ($existingFirst !== '' && strcasecmp($existingFirst, 'Player') !== 0) {
+            $effectiveName = $existingFirst;
+        } elseif ($rawUsername !== '') {
+            $effectiveName = $rawUsername;
+        }
+
+        if ($rawUsername !== '') {
+            $pdo->prepare("UPDATE players SET username = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
+                ->execute([$rawUsername, $nowTs, $telegramId]);
         }
 
         $stepTag = 'select_or_create_room';
@@ -1084,20 +1083,15 @@ elseif ($action === 'join_room') {
             if (!$room || empty($room['id'])) {
                 throw new RuntimeException('Could not create waiting room.');
             }
-            $roomId = (int)$room['id'];
-        } else {
-            $roomId = (int)$room['id'];
-            $now = time();
-            $pdo->prepare("UPDATE rooms SET starts_at = ? WHERE id = ? AND status = 'waiting'")->execute([$now + 15, $roomId]);
-            $room['starts_at'] = $now + 15;
         }
+        $roomId = (int)$room['id'];
 
         $stepTag = 'check_taken_cartelas';
         $takenStmt = $pdo->prepare("SELECT player_number FROM room_players WHERE room_id = ?");
         $takenStmt->execute([$roomId]);
-        $takenList = $takenStmt->fetchAll(PDO::FETCH_COLUMN, 0);
+        $takenList = array_map('intval', $takenStmt->fetchAll(PDO::FETCH_COLUMN, 0));
         foreach ($cartelaNumbers as $cn) {
-            if (in_array((int)$cn, array_map('intval', $takenList), true)) {
+            if (in_array((int)$cn, $takenList, true)) {
                 echo json_encode(['success' => false, 'error' => "Cartela #{$cn} is already taken in this round."]);
                 exit;
             }
@@ -1105,43 +1099,62 @@ elseif ($action === 'join_room') {
 
         $rpTidType = getColumnType($pdo, 'room_players', 'telegram_id');
         $rpTidVal = normalizeIdForColumn($telegramId, $rpTidType);
-        $newBalance = round($currentBalance - $totalFee, 2);
 
         $stepTag = 'begin_tx';
         resetAbortedTransaction($pdo);
         $pdo->beginTransaction();
 
-        try {
-            $stepTag = 'insert_room_player';
-            $logRoom = $pdo->prepare("INSERT INTO room_players (room_id, telegram_id, first_name, player_number, stake_paid) VALUES (?, ?, ?, ?, ?)");
-            foreach ($cartelaNumbers as $cn) {
-                $logRoom->execute([$roomId, $rpTidVal, $effectiveName, (int)$cn, $stake]);
+        $stepTag = 'deduct_balance';
+        if (isPgsql($pdo)) {
+            $updBal = $pdo->prepare("
+                UPDATE players
+                SET balance = ROUND((balance - ?)::numeric, 2), updated_at = ?
+                WHERE CAST(telegram_id AS TEXT) = ? AND balance >= ?
+                RETURNING balance
+            ");
+            $updBal->execute([$totalFee, $nowTs, $telegramId, $totalFee]);
+            $afterBalRaw = $updBal->fetchColumn();
+            if ($afterBalRaw === false || $afterBalRaw === null) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'error' => 'Insufficient balance! Please deposit first via Wallet -> Deposit.']);
+                exit;
             }
-
-            $stepTag = 'deduct_balance';
-            $updBal = $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?");
-            $updBal->execute([$newBalance, $nowTs, $telegramId]);
-
-            $stepTag = 'commit_tx';
-            $pdo->commit();
-        } catch (Throwable $txErr) {
-            resetAbortedTransaction($pdo);
-            echo json_encode([
-                'success' => false,
-                'error' => "Transaction error [{$stepTag}]: " . $txErr->getMessage(),
-            ]);
-            exit;
+            $newBalance = round((float)$afterBalRaw, 2);
+            $currentBalance = round($newBalance + $totalFee, 2);
+        } else {
+            $currentBalance = round((float)$player['balance'], 2);
+            $updBal = $pdo->prepare("
+                UPDATE players
+                SET balance = ROUND(balance - ?, 2), updated_at = ?
+                WHERE CAST(telegram_id AS TEXT) = ? AND balance >= ?
+            ");
+            $updBal->execute([$totalFee, $nowTs, $telegramId, $totalFee]);
+            if ($updBal->rowCount() === 0) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'error' => 'Insufficient balance! Please deposit first via Wallet -> Deposit.']);
+                exit;
+            }
+            $newBalance = round($currentBalance - $totalFee, 2);
         }
+
+        $stepTag = 'insert_room_player';
+        $logRoom = $pdo->prepare("INSERT INTO room_players (room_id, telegram_id, first_name, player_number, stake_paid) VALUES (?, ?, ?, ?, ?)");
+        foreach ($cartelaNumbers as $cn) {
+            $logRoom->execute([$roomId, $rpTidVal, $effectiveName, (int)$cn, $stake]);
+        }
+
+        $stepTag = 'commit_tx';
+        $pdo->commit();
 
         logBalanceChange($pdo, $telegramId, $roomId, 'stake_deduct', -$totalFee, $currentBalance, $newBalance, "Joined Game " . ($room['game_code'] ?? $roomId) . " (" . count($cartelaNumbers) . " cartela)");
 
         echo json_encode([
-            'success' => true,
-            'telegram_id' => $telegramId,
-            'room_id' => $roomId,
-            'game_code' => $room['game_code'] ?? '',
+            'success'         => true,
+            'telegram_id'     => $telegramId,
+            'room_id'         => $roomId,
+            'game_code'       => $room['game_code'] ?? '',
             'cartela_numbers' => $cartelaNumbers,
-            'new_balance' => $newBalance,
+            'new_balance'     => $newBalance,
         ]);
     } catch (Throwable $e) {
         resetAbortedTransaction($pdo);
@@ -1184,20 +1197,42 @@ elseif ($action === 'request_withdrawal') {
             exit;
         }
 
-        $currentBal = round((float)$player['balance'], 2);
-        if ($currentBal < $amount) {
-            echo json_encode(['success' => false, 'error' => 'Insufficient balance for this withdrawal.']);
-            exit;
-        }
-
-        $newBalance = round($currentBal - $amount, 2);
         $nowStr = gmdate('Y-m-d H:i:s');
         $playerName = (string)($player['first_name'] ?? 'Player');
 
         $pdo->beginTransaction();
 
-        $updPlayer = $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?");
-        $updPlayer->execute([$newBalance, $nowStr, $telegramId]);
+        if (isPgsql($pdo)) {
+            $updPlayer = $pdo->prepare("
+                UPDATE players
+                SET balance = ROUND((balance - ?)::numeric, 2), updated_at = ?
+                WHERE CAST(telegram_id AS TEXT) = ? AND balance >= ?
+                RETURNING balance
+            ");
+            $updPlayer->execute([$amount, $nowStr, $telegramId, $amount]);
+            $afterBalRaw = $updPlayer->fetchColumn();
+            if ($afterBalRaw === false || $afterBalRaw === null) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'error' => 'Insufficient balance for this withdrawal.']);
+                exit;
+            }
+            $newBalance = round((float)$afterBalRaw, 2);
+            $currentBal = round($newBalance + $amount, 2);
+        } else {
+            $currentBal = round((float)$player['balance'], 2);
+            $updPlayer = $pdo->prepare("
+                UPDATE players
+                SET balance = ROUND(balance - ?, 2), updated_at = ?
+                WHERE CAST(telegram_id AS TEXT) = ? AND balance >= ?
+            ");
+            $updPlayer->execute([$amount, $nowStr, $telegramId, $amount]);
+            if ($updPlayer->rowCount() === 0) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'error' => 'Insufficient balance for this withdrawal.']);
+                exit;
+            }
+            $newBalance = round($currentBal - $amount, 2);
+        }
 
         $insertCols = ['telegram_id', 'amount', 'method', 'account', 'status'];
         $insertVals = [$wTidVal, $amount, $method, $account, 'pending'];
@@ -1249,12 +1284,12 @@ elseif ($action === 'request_withdrawal') {
             : 'Withdrawal request submitted, but Telegram admin alert could not be delivered (' . ($notifyRes['error'] ?: 'check bot token/chat ID') . ').';
 
         echo json_encode([
-            'success' => true,
-            'telegram_id' => $telegramId,
-            'new_balance' => $newBalance,
+            'success'        => true,
+            'telegram_id'    => $telegramId,
+            'new_balance'    => $newBalance,
             'admin_notified' => $notifyRes['sent'],
-            'notify_error' => $notifyRes['error'],
-            'message' => $msg,
+            'notify_error'   => $notifyRes['error'],
+            'message'        => $msg,
         ]);
     } catch (Throwable $e) {
         resetAbortedTransaction($pdo);
