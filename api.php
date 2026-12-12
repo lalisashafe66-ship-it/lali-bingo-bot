@@ -66,7 +66,7 @@ function resetAbortedTransaction(PDO $pdo): void {
 }
 
 function ensureSchemaOnce(PDO $pdo, bool $pgsql): void {
-    $flagFile = sys_get_temp_dir() . '/smart_bingo_schema_v2.ok';
+    $flagFile = sys_get_temp_dir() . '/smart_bingo_schema_v3.ok';
     if (is_file($flagFile)) {
         return;
     }
@@ -556,24 +556,29 @@ function finalizeRoomWinners(PDO $pdo, array $room, array $winners): array {
 
     resetAbortedTransaction($pdo);
 
-    $claimStmt = $pdo->prepare("UPDATE rooms SET status = 'finished' WHERE id = ? AND status <> 'finished'");
-    $claimStmt->execute([$roomId]);
-    if ($claimStmt->rowCount() === 0 && ($room['status'] ?? '') === 'finished') {
-        $existingWinners = json_decode($room['winners_json'] ?? '[]', true);
-        if (is_array($existingWinners) && count($existingWinners) > 0) {
-            return $room;
-        }
+    // Reload latest room row so concurrent polls see up-to-date status & winners_json
+    $latestStmt = $pdo->prepare("SELECT * FROM rooms WHERE id = ? LIMIT 1");
+    $latestStmt->execute([$roomId]);
+    $latestRoom = $latestStmt->fetch(PDO::FETCH_ASSOC);
+    if ($latestRoom) {
+        $room = $latestRoom;
+    }
+
+    $existingWinners = json_decode((string)($room['winners_json'] ?? '[]'), true);
+    if (($room['status'] ?? '') === 'finished' && is_array($existingWinners) && count($existingWinners) > 0) {
+        return $room;
     }
 
     $deduped = [];
     $seenIds = [];
     foreach ($winners as $w) {
-        $tid = (string)($w['telegram_id'] ?? '');
+        $tid = trim((string)($w['telegram_id'] ?? ''));
         if ($tid === '' || isset($seenIds[$tid])) {
             continue;
         }
         $seenIds[$tid] = true;
         $cn = max(1, min(400, (int)($w['cartela_number'] ?? 1)));
+        $w['telegram_id'] = $tid;
         $w['cartela_number'] = $cn;
         $w['board'] = generateCartelaBoard($cn);
         $w['name'] = resolvePlayerDisplayName($pdo, $tid, (string)($w['name'] ?? ''));
@@ -601,7 +606,86 @@ function finalizeRoomWinners(PDO $pdo, array $room, array $winners): array {
     unset($w);
 
     $encodedWinners = json_encode($deduped);
+    $winnerIds = [];
+    $newlyPaidWinners = [];
 
+    foreach ($deduped as $w) {
+        $wTid = (string)$w['telegram_id'];
+        $wName = (string)($w['name'] ?? 'Player');
+        $winnerIds[] = $wTid;
+
+        // Check if already paid for this room (prevents double payout across concurrent requests)
+        $alreadyPaid = false;
+        try {
+            $checkLog = $pdo->prepare("SELECT id FROM game_winners WHERE room_id = ? AND CAST(telegram_id AS TEXT) = ? LIMIT 1");
+            $checkLog->execute([$roomId, $wTid]);
+            if ($checkLog->fetchColumn()) {
+                $alreadyPaid = true;
+            }
+        } catch (Throwable $e) {
+            resetAbortedTransaction($pdo);
+            error_log("check game_winners note on room {$roomId}: " . $e->getMessage());
+        }
+
+        if ($alreadyPaid) {
+            continue;
+        }
+
+        // Step 1: Atomically credit the winner's balance and commit right away
+        $payoutSucceeded = false;
+        $before = 0.0;
+        $after = 0.0;
+
+        resetAbortedTransaction($pdo);
+        try {
+            $pdo->beginTransaction();
+            $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
+            $balStmt->execute([$wTid]);
+            $before = round((float)($balStmt->fetchColumn() ?: 0), 2);
+            $nowStr = gmdate('Y-m-d H:i:s');
+
+            if (isPgsql($pdo)) {
+                $upd = $pdo->prepare("
+                    UPDATE players
+                    SET balance = ROUND((balance + ?)::numeric, 2), updated_at = ?
+                    WHERE CAST(telegram_id AS TEXT) = ?
+                    RETURNING balance
+                ");
+                $upd->execute([$sharePerWinner, $nowStr, $wTid]);
+                $after = round((float)($upd->fetchColumn() ?? ($before + $sharePerWinner)), 2);
+            } else {
+                $upd = $pdo->prepare("
+                    UPDATE players
+                    SET balance = ROUND(balance + ?, 2), updated_at = ?
+                    WHERE CAST(telegram_id AS TEXT) = ?
+                ");
+                $upd->execute([$sharePerWinner, $nowStr, $wTid]);
+                $after = round($before + $sharePerWinner, 2);
+            }
+
+            $pdo->commit();
+            $payoutSucceeded = true;
+            $newlyPaidWinners[] = $w;
+        } catch (Throwable $payoutErr) {
+            resetAbortedTransaction($pdo);
+            error_log("Winner balance update error on room {$roomId} ({$wTid}): " . $payoutErr->getMessage());
+        }
+
+        // Step 2: Record winner log & ledger outside the balance transaction so logging errors never roll back balance
+        if ($payoutSucceeded) {
+            try {
+                $pdo->prepare("INSERT INTO game_winners (room_id, telegram_id, winner_name, prize) VALUES (?, ?, ?, ?)")
+                    ->execute([$roomId, $wTid, $wName, $sharePerWinner]);
+            } catch (Throwable $logWinErr) {
+                resetAbortedTransaction($pdo);
+                error_log("game_winners insert note on room {$roomId}: " . $logWinErr->getMessage());
+            }
+
+            logBalanceChange($pdo, $wTid, $roomId, 'win_payout', $sharePerWinner, $before, $after, "Won Game {$gameLabel}");
+        }
+    }
+
+    // Mark room finished with winners_json
     resetAbortedTransaction($pdo);
     try {
         $pdo->prepare("UPDATE rooms SET status = 'finished', winners_json = ? WHERE id = ?")
@@ -611,55 +695,11 @@ function finalizeRoomWinners(PDO $pdo, array $room, array $winners): array {
         error_log("finalizeRoomWinners winners_json update error on room {$roomId}: " . $e->getMessage());
     }
 
-    $winnerIds = [];
-    foreach ($deduped as $w) {
-        $wTid = (string)$w['telegram_id'];
-        $wName = (string)($w['name'] ?? 'Player');
-        $winnerIds[] = $wTid;
-
-        try {
-            $checkLog = $pdo->prepare("SELECT id FROM game_winners WHERE room_id = ? AND CAST(telegram_id AS TEXT) = ? LIMIT 1");
-            $checkLog->execute([$roomId, $wTid]);
-            if (!$checkLog->fetchColumn()) {
-                $pdo->beginTransaction();
-                $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-                $balStmt->execute([$wTid]);
-                $before = round((float)($balStmt->fetchColumn() ?: 0), 2);
-                $nowStr = gmdate('Y-m-d H:i:s');
-
-                if (isPgsql($pdo)) {
-                    $upd = $pdo->prepare("
-                        UPDATE players
-                        SET balance = ROUND((balance + ?)::numeric, 2), updated_at = ?
-                        WHERE CAST(telegram_id AS TEXT) = ?
-                        RETURNING balance
-                    ");
-                    $upd->execute([$sharePerWinner, $nowStr, $wTid]);
-                    $after = round((float)($upd->fetchColumn() ?? ($before + $sharePerWinner)), 2);
-                } else {
-                    $upd = $pdo->prepare("
-                        UPDATE players
-                        SET balance = ROUND(balance + ?, 2), updated_at = ?
-                        WHERE CAST(telegram_id AS TEXT) = ?
-                    ");
-                    $upd->execute([$sharePerWinner, $nowStr, $wTid]);
-                    $after = round($before + $sharePerWinner, 2);
-                }
-
-                $pdo->prepare("INSERT INTO game_winners (room_id, telegram_id, winner_name, prize) VALUES (?, ?, ?, ?)")
-                    ->execute([$roomId, $wTid, $wName, $sharePerWinner]);
-                $pdo->commit();
-
-                logBalanceChange($pdo, $wTid, $roomId, 'win_payout', $sharePerWinner, $before, $after, "Won Game {$gameLabel}");
-            }
-        } catch (Throwable $payoutErr) {
-            resetAbortedTransaction($pdo);
-            error_log("Winner payout step note on room {$roomId}: " . $payoutErr->getMessage());
-        }
-    }
-
     recordNonWinningPlayers($pdo, $roomId, $gameLabel, $winnerIds);
-    sendWinnerCongratulations($pdo, $roomId, $gameLabel, $deduped, $totalDerash, $sharePerWinner);
+
+    if (count($newlyPaidWinners) > 0) {
+        sendWinnerCongratulations($pdo, $roomId, $gameLabel, $newlyPaidWinners, $totalDerash, $sharePerWinner);
+    }
 
     $room['status'] = 'finished';
     $room['winners_json'] = $encodedWinners;
@@ -911,16 +951,6 @@ elseif ($action === 'get_room_state') {
     $stake = (float)($_GET['stake'] ?? $_POST['stake'] ?? 0);
     $telegramId = preg_replace('/\D+/', '', trim((string)($_GET['telegram_id'] ?? $_POST['telegram_id'] ?? ''))) ?? '';
 
-    $playerBalance = null;
-    if ($telegramId !== '') {
-        $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-        $balStmt->execute([$telegramId]);
-        $balVal = $balStmt->fetchColumn();
-        if ($balVal !== false && $balVal !== null) {
-            $playerBalance = round((float)$balVal, 2);
-        }
-    }
-
     if ($roomId > 0) {
         $stmt = $pdo->prepare("SELECT * FROM rooms WHERE id = ?");
         $stmt->execute([$roomId]);
@@ -944,6 +974,15 @@ elseif ($action === 'get_room_state') {
     }
 
     if (!$room) {
+        $playerBalance = null;
+        if ($telegramId !== '') {
+            $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
+            $balStmt->execute([$telegramId]);
+            $balVal = $balStmt->fetchColumn();
+            if ($balVal !== false && $balVal !== null) {
+                $playerBalance = round((float)$balVal, 2);
+            }
+        }
         echo json_encode([
             'success'        => true,
             'telegram_id'    => $telegramId,
@@ -954,6 +993,18 @@ elseif ($action === 'get_room_state') {
     }
 
     $payload = buildRoomPayload($pdo, $room);
+
+    // Fetch player balance AFTER buildRoomPayload/syncRoomLifecycle so win payouts are reflected immediately
+    $playerBalance = null;
+    if ($telegramId !== '') {
+        $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
+        $balStmt->execute([$telegramId]);
+        $balVal = $balStmt->fetchColumn();
+        if ($balVal !== false && $balVal !== null) {
+            $playerBalance = round((float)$balVal, 2);
+        }
+    }
+
     echo json_encode([
         'success'        => true,
         'telegram_id'    => $telegramId,
