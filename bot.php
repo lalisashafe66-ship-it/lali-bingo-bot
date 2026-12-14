@@ -37,7 +37,7 @@ if ($token === '') {
 }
 
 function schemaAlreadyChecked(): bool {
-    $flag = sys_get_temp_dir() . '/smart_bingo_schema_bot_v5.ok';
+    $flag = sys_get_temp_dir() . '/smart_bingo_schema_bot_v6.ok';
     if (is_file($flag) && (time() - (int)@filemtime($flag)) < 3600) {
         return true;
     }
@@ -999,7 +999,7 @@ function buildBilingualCustomPromoText(): string {
     return $amharic . "\n\n━━━━━━━━━━━━━━━━━━━━\n\n" . $oromo;
 }
 
-function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl, int $batchSize = 200, int $offset = 0): array {
+function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl, int $batchSize = 50, int $offset = 0): array {
     $cleanGroup = normalizeBonusTarget($targetGroup);
     $playerIds = resolveBonusTargetPlayerIds($pdo, $cleanGroup);
 
@@ -1021,7 +1021,7 @@ function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, st
         if (sendPlayerNotification($pdo, $token, (string)$pid, $customText, $playKeyboard)) {
             $sentCount++;
         }
-        usleep(30000);
+        usleep(20000);
     }
 
     return [
@@ -1566,7 +1566,15 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                 'show_alert'        => false,
             ]);
 
-            $res = broadcastCustomMessage($pdo, $token, 'all', $promoText, $webAppUrl, 200, 0);
+            // Send the exact promo to the admin immediately so you can verify
+            sendPlayerNotification($pdo, $token, $adminId, $promoText, [
+                'inline_keyboard' => [[
+                    ['text' => '🎮 Play Smart Bingo', 'web_app' => ['url' => $webAppUrl]],
+                ]],
+            ]);
+
+            // Send batch of 50 players quickly
+            $res = broadcastCustomMessage($pdo, $token, 'all', $promoText, $webAppUrl, 50, 0);
 
             $replyText = "📢 SMART BINGO Custom Promo Broadcast\n\n"
                        . "• Message: Amharic + Afaan Oromo SMART BINGO Promo\n"
@@ -1618,7 +1626,7 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                 'show_alert'        => false,
             ]);
 
-            $res = broadcastCustomMessage($pdo, $token, 'all', $promoText, $webAppUrl, 200, $offset);
+            $res = broadcastCustomMessage($pdo, $token, 'all', $promoText, $webAppUrl, 50, $offset);
 
             $replyText = "📢 SMART BINGO Custom Promo Broadcast\n\n"
                        . "• Sent now: {$res['sent_count']} players (from offset {$offset})\n"
