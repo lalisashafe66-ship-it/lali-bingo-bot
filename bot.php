@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+ignore_user_abort(true);
+set_time_limit(120);
+
 require_once __DIR__ . '/db.php';
 
 header('Content-Type: text/plain; charset=utf-8');
@@ -23,8 +26,8 @@ $token = trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: getenv('BOT_TOKEN') ?: ''
 $adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '710967613'));
 $webAppUrl = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/') . '/index.php';
 $referralBonusEtb = round((float)(getenv('REFERRAL_BONUS_ETB') ?: '5.00'), 2);
-const MAX_REFERRALS_PER_USER = 2; // Give 5.00 ETB referral bonus for first 2 invited players only
-const PROMO_POST_COOLDOWN_SECONDS = 7200; // 2 hours
+const MAX_REFERRALS_PER_USER = 2;
+const PROMO_POST_COOLDOWN_SECONDS = 7200;
 
 if ($token === '') {
     error_log("Smart_Bingo_Bot: TELEGRAM_BOT_TOKEN is empty");
@@ -993,15 +996,18 @@ function broadcastPromoToPlayers(PDO $pdo, string $token, string $targetGroup, s
 }
 
 /* =========================================================================
-- CUSTOM PROMO / BROADCAST (AMHARIC / AFAAN OROMO SUPPORT)
+- CUSTOM PROMO / BROADCAST WITH BATCHING (Fixes Render timeout for 1000+ players)
 - ========================================================================= */
-function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl): array {
+function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl, int $batchSize = 80): array {
     $cleanGroup = normalizeBonusTarget($targetGroup);
     $playerIds = resolveBonusTargetPlayerIds($pdo, $cleanGroup);
 
     if (!$playerIds) {
         return ['ok' => false, 'error' => 'No players found for this group.'];
     }
+
+    $totalMatched = count($playerIds);
+    $batchIds = array_slice($playerIds, 0, $batchSize);
 
     $playKeyboard = [
         'inline_keyboard' => [[
@@ -1010,7 +1016,7 @@ function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, st
     ];
 
     $sentCount = 0;
-    foreach ($playerIds as $pid) {
+    foreach ($batchIds as $pid) {
         if (sendPlayerNotification($pdo, $token, (string)$pid, $customText, $playKeyboard)) {
             $sentCount++;
         }
@@ -1018,8 +1024,9 @@ function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, st
 
     return [
         'ok'            => true,
-        'total_matched' => count($playerIds),
+        'total_matched' => $totalMatched,
         'sent_count'    => $sentCount,
+        'batch_size'    => count($batchIds),
     ];
 }
 
@@ -1551,13 +1558,14 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                     'text'         => "📢 SMART BINGO — Custom Promo Broadcast (AM / OR)\n\n"
                                     . "Type the command in the chat:\n"
                                     . "`/broadcast all <Your message>`\n\n"
-                                    . "• `all` → All players\n"
+                                    . "• `all` → All players (sent in batches of 80 to avoid timeout)\n"
                                     . "• `new` → Newcomers\n"
                                     . "• `zero` → 0.00 balance players\n"
                                     . "• `<telegram_id>` → Specific player\n\n"
                                     . "You can write your promo in Amharic or Afaan Oromo with emojis.\n"
-                                    . "Example:\n"
+                                    . "Example (AM):\n"
                                     . "`/broadcast all 🏆 SMART BINGO — እምነት፣ ግልጽነት እና ደስታ!`\n"
+                                    . "Example (OR):\n"
                                     . "`/broadcast all 🏆 SMART BINGO — Kaardii keessan filadhaa, taphadhaa, badhaafamaa!`",
                     'parse_mode'   => 'Markdown',
                     'reply_markup' => ['inline_keyboard' => []],
@@ -2391,7 +2399,8 @@ try {
         if (!empty($res['ok'])) {
             $reply = "📢 SMART BINGO Broadcast Sent Successfully!\n\n"
                    . "• Target Group: " . formatBonusTargetLabel(normalizeBonusTarget($targetGroup)) . "\n"
-                   . "• Delivered to: {$res['sent_count']} / {$res['total_matched']} players";
+                   . "• Delivered to: {$res['sent_count']} / {$res['total_matched']} players\n"
+                   . "• Batch Size: {$res['batch_size']} (Run again for next batch if needed)";
         } else {
             $reply = "❌ Broadcast Failed: " . ($res['error'] ?? 'Unknown error');
         }
