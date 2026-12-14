@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-set_time_limit(15);
+set_time_limit(45);
 header('Content-Type: application/json');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST');
@@ -67,7 +67,7 @@ function resetAbortedTransaction(PDO $pdo): void {
 
 function ensureSchemaOnce(PDO $pdo, bool $pgsql): void {
     $flagFile = sys_get_temp_dir() . '/smart_bingo_schema_v3.ok';
-    if (is_file($flagFile)) {
+    if (is_file($flagFile) && (time() - (int)@filemtime($flagFile)) < 3600) {
         return;
     }
     $existingCols = getColumnNames($pdo, 'rooms');
@@ -262,7 +262,6 @@ function givePlayerBonus(PDO $pdo, string $telegramId, float $amount, string $no
     resetAbortedTransaction($pdo);
     $pdo->beginTransaction();
     try {
-        // FIX: Check both telegram_id and chat_id
         $stmt = $pdo->prepare("SELECT balance, first_name FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
         $stmt->execute([$telegramId, $telegramId]);
         $player = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -406,7 +405,6 @@ function generateCartelaBoard(int $cartelaNumber): array {
     return $board;
 }
 
-// FIXED: Requires the last called number to be part of the winning line
 function hasWinningLine(array $board, array $calledSet, int $lastCalledNum): ?array {
     if (count($board) !== 25) {
         return null;
@@ -789,7 +787,7 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
 
         $elapsed = max(0, $now - $startedAt);
         $maxCallsNow = min(75, (int)floor($elapsed / $drawIntervalSec) + 1);
-        
+
         $currentCalls = json_decode($room['called_numbers_json'] ?? '[]', true);
         $currentCallsCount = is_array($currentCalls) ? count($currentCalls) : 0;
         if ($maxCallsNow > $currentCallsCount + 1) {
@@ -810,7 +808,6 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
             foreach ($playerBoards as $pb) {
                 $tid = $pb['telegram_id'];
                 if (isset($seenStepTids[$tid])) continue;
-                
                 $winLine = hasWinningLine($pb['board'], $calledSet, $num);
                 if ($winLine !== null) {
                     $seenStepTids[$tid] = true;
@@ -1154,8 +1151,7 @@ elseif ($action === 'join_room') {
             }
         }
 
-        $rpTidType = getColumnType($pdo, 'room_players', 'telegram_id');
-        $rpTidVal = normalizeIdForColumn($telegramId, $rpTidType);
+        $rpTidVal = $telegramId;
 
         $stepTag = 'begin_tx';
         resetAbortedTransaction($pdo);
@@ -1242,8 +1238,7 @@ elseif ($action === 'request_withdrawal') {
 
     try {
         $wCols = getColumnNames($pdo, 'withdrawals');
-        $wTidType = getColumnType($pdo, 'withdrawals', 'telegram_id');
-        $wTidVal = normalizeIdForColumn($telegramId, $wTidType);
+        $wTidVal = $telegramId;
 
         $stmt = $pdo->prepare("SELECT balance, first_name FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
         $stmt->execute([$telegramId, $telegramId]);
