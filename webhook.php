@@ -6,7 +6,8 @@ header('Content-Type: application/json');
 
 require_once __DIR__ . '/db.php';
 
-$botToken = trim((string)(getenv('BOT_TOKEN') ?: getenv('TELEGRAM_BOT_TOKEN') ?: ''));$appUrl   = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/');
+$botToken = trim((string)(getenv('BOT_TOKEN') ?: getenv('TELEGRAM_BOT_TOKEN') ?: ''));
+$appUrl   = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/');
 
 if ($botToken === '') {
     http_response_code(500);
@@ -23,7 +24,8 @@ if (!is_array($update)) {
     exit;
 }
 
-function sendTelegramMessage(string $botToken, int\vert{}string$chatId, string $text, ?array $replyMarkup = null): void
+// FIXED: syntax error (int\vert{}string) -> int|string
+function sendTelegramMessage(string $botToken, int|string $chatId, string $text, ?array $replyMarkup = null): void
 {
     $payload = [
         'chat_id'    => $chatId,
@@ -53,50 +55,50 @@ try {
     $pdo = getBingoPdo();
     $isPgsql = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) === 'pgsql';
 
-    if ($isPgsql) {$pdo->exec("CREATE TABLE IF NOT EXISTS users (
-            id SERIAL PRIMARY KEY,
-            telegram_id TEXT UNIQUE,
-            first_name TEXT,
-            username TEXT,
-            balance DOUBLE PRECISION DEFAULT 0,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )");
-    } else {
-        $pdo->exec("CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            telegram_id TEXT UNIQUE,
-            first_name TEXT,
-            username TEXT,
-            balance REAL DEFAULT 0,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )");
-    }
-
-    $message =$update['message'] ?? null;
+    $message = $update['message'] ?? null;
     if (is_array($message)) {
-        $chatId    =$message['chat']['id'] ?? null;
-        $from      = $message['from'] ?? [];$userId    = isset($from['id']) ? preg_replace('/\D+/', '', (string)$from['id']) : null;
+        $chatId    = $message['chat']['id'] ?? null;
+        $from      = $message['from'] ?? [];
+        $userId    = isset($from['id']) ? preg_replace('/\D+/', '', (string)$from['id']) : null;
         $firstName = trim((string)($from['first_name'] ?? 'Player'));
-        if ($firstName === '') {$firstName = 'Player';
+        if ($firstName === '') {
+            $firstName = 'Player';
         }
         $username  = trim((string)($from['username'] ?? ''));
         $text      = trim((string)($message['text'] ?? ''));
 
-        if ($userId !== null &&$userId !== '') {
-            $stmt =$pdo->prepare("
-                INSERT INTO users (telegram_id, first_name, username)
-                VALUES (?, ?, ?)
-                ON CONFLICT(telegram_id) DO UPDATE SET
-                    first_name = EXCLUDED.first_name,
-                    username = EXCLUDED.username
-            ");
-            $stmt->execute([$userId, $firstName,$username]);
+        if ($userId !== null && $userId !== '') {
+            $ts = gmdate('Y-m-d H:i:s');
+            // FIXED: Use 'players' table to sync with bot.php and api.php
+            if ($isPgsql) {
+                $stmt = $pdo->prepare("
+                    INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 'WebUser', 0.00, ?, ?)
+                    ON CONFLICT(telegram_id) DO UPDATE SET
+                        chat_id = EXCLUDED.chat_id,
+                        first_name = EXCLUDED.first_name,
+                        username = EXCLUDED.username,
+                        updated_at = EXCLUDED.updated_at
+                ");
+            } else {
+                $stmt = $pdo->prepare("
+                    INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 'WebUser', 0.00, ?, ?)
+                    ON CONFLICT(telegram_id) DO UPDATE SET
+                        chat_id = EXCLUDED.chat_id,
+                        first_name = EXCLUDED.first_name,
+                        username = EXCLUDED.username,
+                        updated_at = EXCLUDED.updated_at
+                ");
+            }
+            $stmt->execute([$userId, $userId, $firstName, $username, $ts, $ts]);
         }
 
-        if ($chatId !== null && ($text === '/start' \vert{}\vert{} str_starts_with($text, '/start '))) {
-            $queryParams = ['first_name' =>$firstName];
-            if ($userId !== null &&$userId !== '') {
-                $queryParams['telegram_id'] =$userId;
+        // FIXED: syntax error (\vert{}\vert{}) -> ||
+        if ($chatId !== null && ($text === '/start' || str_starts_with($text, '/start '))) {
+            $queryParams = ['first_name' => $firstName];
+            if ($userId !== null && $userId !== '') {
+                $queryParams['telegram_id'] = $userId;
             }
             $webAppUrl = $appUrl . '/index.php?' . http_build_query($queryParams);
 
@@ -110,7 +112,7 @@ try {
             ];
 
             sendTelegramMessage(
-                $botToken,$chatId,
+                $botToken, $chatId,
                 "Welcome to *Smart Bingo*, {$firstName}!\n\nTap the button below to launch the game.",
                 $keyboard
             );
@@ -120,7 +122,8 @@ try {
     http_response_code(200);
     echo json_encode(['ok' => true]);
 } catch (Throwable $e) {
-    if (isset($pdo) &&$pdo instanceof PDO && $pdo->inTransaction()) {$pdo->rollBack();
+    if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) {
+        $pdo->rollBack();
     }
     error_log('Webhook error: ' . $e->getMessage());
     http_response_code(500);
