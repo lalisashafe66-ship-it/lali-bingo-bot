@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 ignore_user_abort(true);
-set_time_limit(60);
+set_time_limit(120);
 
 require_once __DIR__ . '/db.php';
 
@@ -37,7 +37,7 @@ if ($token === '') {
 }
 
 function schemaAlreadyChecked(): bool {
-    $flag = sys_get_temp_dir() . '/smart_bingo_schema_bot_v2.ok';
+    $flag = sys_get_temp_dir() . '/smart_bingo_schema_bot_v3.ok';
     if (is_file($flag) && (time() - (int)@filemtime($flag)) < 3600) {
         return true;
     }
@@ -974,7 +974,7 @@ function broadcastPromoToPlayers(PDO $pdo, string $token, string $targetGroup, s
     ];
 }
 
-function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl, int $batchSize = 80): array {
+function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl, int $batchSize = 200): array {
     $cleanGroup = normalizeBonusTarget($targetGroup);
     $playerIds = resolveBonusTargetPlayerIds($pdo, $cleanGroup);
 
@@ -996,6 +996,7 @@ function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, st
         if (sendPlayerNotification($pdo, $token, (string)$pid, $customText, $playKeyboard)) {
             $sentCount++;
         }
+        usleep(30000);
     }
 
     return [
@@ -1526,7 +1527,7 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
             throw new RuntimeException('Unrecognized callback action: ' . $data);
         }
 
-               if ($parsed['kind'] === 'custom_promo_menu') {
+        if ($parsed['kind'] === 'custom_promo_menu') {
             tgPost($token, 'answerCallbackQuery', [
                 'callback_query_id' => $cbId,
                 'text'              => 'Type a custom promo command',
@@ -1540,7 +1541,7 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                     'text'         => "📢 SMART BINGO — Custom Promo Broadcast (AM / OR)\n\n"
                                     . "Type the command in the chat:\n"
                                     . "/broadcast all <Your message>\n\n"
-                                    . "• all → All players (sent in batches of 80 to avoid timeout)\n"
+                                    . "• all → All players\n"
                                     . "• new → Newcomers\n"
                                     . "• zero → 0.00 balance players\n"
                                     . "• <telegram_id> → Specific player\n\n"
@@ -1557,6 +1558,7 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
             echo "OK";
             exit;
         }
+
         if ($parsed['kind'] === 'recent_invites') {
             $invitesText = buildRecentInvitesText($pdo, 10);
             tgPost($token, 'answerCallbackQuery', [
