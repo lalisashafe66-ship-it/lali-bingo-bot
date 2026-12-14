@@ -1776,24 +1776,16 @@ out.push((r === 2 && c === 2) ? 0 : cols[c][r]);
 return out;
 }
 
-function hasWinningLineClient(boardArr, calledSet) {
+function hasWinningLineClient(boardArr, calledSet, lastCalledNum) {
 if (!Array.isArray(boardArr) || boardArr.length !== 25) return null;
 const lines = [
-[0, 1, 2, 3, 4],
-[5, 6, 7, 8, 9],
-[10, 11, 12, 13, 14],
-[15, 16, 17, 18, 19],
-[20, 21, 22, 23, 24],
-[0, 5, 10, 15, 20],
-[1, 6, 11, 16, 21],
-[2, 7, 12, 17, 22],
-[3, 8, 13, 18, 23],
-[4, 9, 14, 19, 24],
-[0, 6, 12, 18, 24],
-[4, 8, 12, 16, 20],
+[0, 1, 2, 3, 4], [5, 6, 7, 8, 9], [10, 11, 12, 13, 14], [15, 16, 17, 18, 19], [20, 21, 22, 23, 24],
+[0, 5, 10, 15, 20], [1, 6, 11, 16, 21], [2, 7, 12, 17, 22], [3, 8, 13, 18, 23], [4, 9, 14, 19, 24],
+[0, 6, 12, 18, 24], [4, 8, 12, 16, 20],
 ];
 for (const line of lines) {
 let ok = true;
+let hasLastNumber = false;
 for (const idx of line) {
 if (idx === 12) continue;
 const val = Number(boardArr[idx]);
@@ -1801,8 +1793,11 @@ if (!calledSet.has(val)) {
 ok = false;
 break;
 }
+if (val === lastCalledNum) {
+hasLastNumber = true;
 }
-if (ok) return line;
+}
+if (ok && hasLastNumber) return line;
 }
 return null;
 }
@@ -2094,9 +2089,10 @@ function renderAllPlayroomCartelas() {
 const container = document.getElementById('play-cartelas-container');
 if (!container) return;
 const calledSet = new Set(calledNumbers);
+const latestNum = calledNumbers.length > 0 ? calledNumbers[calledNumbers.length - 1] : null;
 
 container.innerHTML = activePlayCartelas.map(item => {
-const winLine = hasWinningLineClient(item.board, calledSet);
+const winLine = hasWinningLineClient(item.board, calledSet, latestNum);
 const winSet = new Set(Array.isArray(winLine) ? winLine : []);
 const cellsHtml = item.board.map((num, idx) => {
 const isFree = idx === 12;
@@ -2177,7 +2173,8 @@ const winnerCartelaNum = (displayWinner && Number(displayWinner.cartela_number))
 const winBoard = generateDeterministicCard(winnerCartelaNum);
 
 const calledSet = new Set((roomObj && Array.isArray(roomObj.called_numbers)) ? roomObj.called_numbers : calledNumbers);
-const computedLine = hasWinningLineClient(winBoard, calledSet);
+const latestNum = calledNumbers.length > 0 ? calledNumbers[calledNumbers.length - 1] : null;
+const computedLine = hasWinningLineClient(winBoard, calledSet, latestNum);
 const winLineSet = new Set(
 computedLine || ((displayWinner && Array.isArray(displayWinner.winning_line)) ? displayWinner.winning_line : [])
 );
@@ -2398,6 +2395,8 @@ updatePlayButtonLabel();
 }
 };
 
+// Wait a moment before trying to recover, giving the server time to finish the transaction
+setTimeout(() => {
 fetch(
 `api.php?action=get_room_state&stake=${encodeURIComponent(selectedStake)}&telegram_id=${encodeURIComponent(activeId)}&_t=${Date.now()}`,
 { cache: 'no-store' }
@@ -2427,15 +2426,16 @@ return false;
 .then(recovered => {
 if (!recovered) {
 finishUi();
-alert(`Request timed out while joining table. (ID: ${activeId})`);
+syncBalance();
 pollSetupRoomStatus();
 }
 })
 .catch(() => {
 finishUi();
-alert(`Request timed out while joining table. (ID: ${activeId})`);
+syncBalance();
 pollSetupRoomStatus();
 });
+}, 3000); // 3-second delay before checking
 }
 
 function joinSelectedTable(attempt = 1) {
