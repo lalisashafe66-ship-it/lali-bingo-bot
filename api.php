@@ -405,7 +405,8 @@ function generateCartelaBoard(int $cartelaNumber): array {
     return $board;
 }
 
-function hasWinningLine(array $board, array $calledSet): ?array {
+// FIXED: Requires the last called number to be part of the winning line
+function hasWinningLine(array $board, array $calledSet, int $lastCalledNum): ?array {
     if (count($board) !== 25) {
         return null;
     }
@@ -425,6 +426,7 @@ function hasWinningLine(array $board, array $calledSet): ?array {
     ];
     foreach ($lines as $line) {
         $complete = true;
+        $hasLastNumber = false;
         foreach ($line as $idx) {
             if ($idx === 12) {
                 continue;
@@ -434,8 +436,11 @@ function hasWinningLine(array $board, array $calledSet): ?array {
                 $complete = false;
                 break;
             }
+            if ($val === $lastCalledNum) {
+                $hasLastNumber = true;
+            }
         }
-        if ($complete) {
+        if ($complete && $hasLastNumber) {
             return $line;
         }
     }
@@ -788,6 +793,13 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
 
         $elapsed = max(0, $now - $startedAt);
         $maxCallsNow = min(75, (int)floor($elapsed / $drawIntervalSec) + 1);
+        
+        // FIX: Prevent fast-forwarding bug which draws multiple numbers instantly during lag
+        $currentCalls = json_decode($room['called_numbers_json'] ?? '[]', true);
+        $currentCallsCount = is_array($currentCalls) ? count($currentCalls) : 0;
+        if ($maxCallsNow > $currentCallsCount + 1) {
+            $maxCallsNow = $currentCallsCount + 1;
+        }
 
         $called = [];
         $calledSet = [];
@@ -803,7 +815,8 @@ function syncRoomLifecycle(PDO $pdo, array $room): array {
             foreach ($playerBoards as $pb) {
                 $tid = $pb['telegram_id'];
                 if (isset($seenStepTids[$tid])) continue;
-                $winLine = hasWinningLine($pb['board'], $calledSet);
+                // FIX: Pass $num to ensure the winning line includes the last called number
+                $winLine = hasWinningLine($pb['board'], $calledSet, $num);
                 if ($winLine !== null) {
                     $seenStepTids[$tid] = true;
                     $stepWinners[] = [
@@ -1076,13 +1089,13 @@ elseif ($action === 'join_room') {
         $activeStmt->execute([$stake]);
         $activeRoom = $activeStmt->fetch(PDO::FETCH_ASSOC);
 
+        // FIXED: Removed heavy buildRoomPayload to prevent timeouts
         if ($activeRoom) {
-            $activePayload = buildRoomPayload($pdo, $activeRoom);
-            if (($activePayload['status'] ?? '') === 'active') {
+            if (($activeRoom['status'] ?? '') === 'active') {
                 echo json_encode([
                     'success'         => false,
                     'already_started' => true,
-                    'room'            => $activePayload,
+                    'room'            => ['room_id' => (int)$activeRoom['id']], // Send minimal data
                     'error'           => 'Please wait until this game ends; you will start in the next round.',
                 ]);
                 exit;
