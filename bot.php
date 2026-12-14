@@ -1526,7 +1526,7 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
             throw new RuntimeException('Unrecognized callback action: ' . $data);
         }
 
-        if ($parsed['kind'] === 'custom_promo_menu') {
+               if ($parsed['kind'] === 'custom_promo_menu') {
             tgPost($token, 'answerCallbackQuery', [
                 'callback_query_id' => $cbId,
                 'text'              => 'Type a custom promo command',
@@ -1539,33 +1539,16 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                     'message_id'   => $adminMsgId,
                     'text'         => "📢 SMART BINGO — Custom Promo Broadcast (AM / OR)\n\n"
                                     . "Type the command in the chat:\n"
-                                    . "`/broadcast all <💚🏆 ቢንጎራ — እምነት፣ ግልጽነት እና ደስታ!
-
-💚 ውድ የ SMART BINGO ቤተሰቦች!
-
-🏆 SMART BINGO ታማኝነትን እና የተጫዋቾቹን እምነት በቀዳሚነት ያስቀምጣል!
-
-💚 SMART BINGO ግብይቶችዎ በግልጽነት ይከናወናሉ።
-
-💰 ገቢ ማድረግ — በቀላሉ እና በደህና ገቢ ያድርጉ።
-
-💸 ማውጣት — ያሸነፉትን ገንዘብ በተዘጋጀው የማውጫ ሂደት ይጠይቁ።
-
-🤝 እምነትዎ ለእኛ ትልቅ ኃላፊነት ነው! የተጫዋቾቻችንን እርካታ እና ግልጽ አገልግሎት እንጠብቃለን።
-
-🎮 ካርቴላዎን ይምረጡ፣ ጨዋታውን ይቀላቀሉ እና ይደሰቱ!
-
-❤️ SMART BINGO — ጨዋታው በእጅዎ!>`\n\n"
-                                    . "• `all` → All players (sent in batches of 80 to avoid timeout)\n"
-                                    . "• `new` → Newcomers\n"
-                                    . "• `zero` → 0.00 balance players\n"
-                                    . "• `<telegram_id>` → Specific player\n\n"
-                                    . "You can write your promo in Amharic or Afaan Oromo with emojis.\n"
-                                    . "Example (AM):\n"
-                                    . "`/broadcast all 🏆 SMART BINGO — እምነት፣ ግልጽነት እና ደስታ!`\n"
-                                    . "Example (OR):\n"
-                                    . "`/broadcast all 🏆 SMART BINGO — Kaardii keessan filadhaa, taphadhaa, badhaafamaa!`",
-                    'parse_mode'   => 'Markdown',
+                                    . "/broadcast all <Your message>\n\n"
+                                    . "• all → All players (sent in batches of 80 to avoid timeout)\n"
+                                    . "• new → Newcomers\n"
+                                    . "• zero → 0.00 balance players\n"
+                                    . "• <telegram_id> → Specific player\n\n"
+                                    . "You can write your promo in Amharic or Afaan Oromo with emojis.\n\n"
+                                    . "Example (Amharic):\n"
+                                    . "/broadcast all 💚🏆 SMART BINGO — እምነት፣ ግልጽነት እና ደስታ!\n\n"
+                                    . "Example (Afaan Oromo):\n"
+                                    . "/broadcast all 💚🏆 SMART BINGO — Amanamummaa, Iftoomina fi Gammachuu!",
                     'reply_markup' => ['inline_keyboard' => []],
                 ]);
             }
@@ -1574,7 +1557,6 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
             echo "OK";
             exit;
         }
-
         if ($parsed['kind'] === 'recent_invites') {
             $invitesText = buildRecentInvitesText($pdo, 10);
             tgPost($token, 'answerCallbackQuery', [
