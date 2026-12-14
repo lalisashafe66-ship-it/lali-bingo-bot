@@ -300,8 +300,11 @@ function getBingoPdo(): PDO
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
 
-    $pdo->exec("PRAGMA journal_mode = WAL;");
-    $pdo->exec("PRAGMA busy_timeout = 5000;");
+    // --- OPTIMIZED SQLITE SETTINGS TO PREVENT TIMEOUTS ---
+    $pdo->exec("PRAGMA journal_mode = WAL;"); // Write-Ahead Logging allows concurrent readers/writers
+    $pdo->exec("PRAGMA synchronous = NORMAL;"); // Faster writes without risking corruption
+    $pdo->exec("PRAGMA busy_timeout = 10000;"); // Wait up to 10 seconds if DB is locked (was 5)
+    $pdo->exec("PRAGMA temp_store = MEMORY;"); // Keep temp tables in memory
 
     ensureBingoSchema($pdo, false);
 
