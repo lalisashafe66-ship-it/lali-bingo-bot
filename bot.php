@@ -1549,7 +1549,7 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                                     . "Example (Amharic):\n"
                                     . "/broadcast all 💚🏆 SMART BINGO — እምነት፣ ግልጽነት እና ደስታ!\n\n"
                                     . "Example (Afaan Oromo):\n"
-                                    . "/broadcast all 💚🏆 SMART BINGO — Amanamummaa, Iftoomina fi Gammachuu!",
+                                    . "/broadcast all 💚🏆 SMART BINGO — Amanamummaa, Iftoominaa fi Gammachuu!",
                     'reply_markup' => ['inline_keyboard' => []],
                 ]);
             }
