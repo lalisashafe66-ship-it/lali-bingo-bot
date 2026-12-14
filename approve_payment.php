@@ -84,8 +84,9 @@ function approveDepositById(PDO $pdo, int $txId): array {
 
         $ts = gmdate('Y-m-d H:i:s');
 
-        $pStmt = $pdo->prepare("SELECT telegram_id, balance, chat_id FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-        $pStmt->execute([$playerId]);
+        // FIX: Search by BOTH telegram_id and chat_id
+        $pStmt = $pdo->prepare("SELECT telegram_id, balance, chat_id FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+        $pStmt->execute([$playerId, $playerId]);
         $player = $pStmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$player) {
@@ -106,8 +107,9 @@ function approveDepositById(PDO $pdo, int $txId): array {
 
         $after = round($before + $amount, 2);
 
-        $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-            ->execute([$after, $ts, $canonicalId]);
+        // FIX: Update balance where either telegram_id or chat_id matches
+        $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?")
+            ->execute([$after, $ts, $canonicalId, $canonicalId]);
 
         $pdo->prepare("UPDATE transactions SET status = 'approved' WHERE id = ?")
             ->execute([$txId]);
