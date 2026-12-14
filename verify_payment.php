@@ -43,7 +43,7 @@ function resolveAdminId(): string {
             return trim($_SERVER[$key]);
         }
     }
-    return '730967613';
+    return '710967613'; // Aligned with api.php
 }
 
 function sendAdminTelegramMessage(string $token, string $chatId, string $message, ?array $keyboard = null): void {
@@ -179,8 +179,9 @@ try {
     }
     $insPlayer->execute([$telegramId, $telegramId, $now, $now]);
 
-    $stmtPlayer = $pdo->prepare("SELECT first_name FROM players WHERE telegram_id = ? LIMIT 1");
-    $stmtPlayer->execute([$telegramId]);
+    // FIX: Search by BOTH telegram_id and chat_id
+    $stmtPlayer = $pdo->prepare("SELECT first_name FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+    $stmtPlayer->execute([$telegramId, $telegramId]);
     $player = $stmtPlayer->fetch(PDO::FETCH_ASSOC);
     $playerName = htmlspecialchars((string)($player['first_name'] ?? 'Player'), ENT_QUOTES, 'UTF-8');
 
