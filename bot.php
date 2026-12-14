@@ -993,7 +993,7 @@ function broadcastPromoToPlayers(PDO $pdo, string $token, string $targetGroup, s
 }
 
 /* =========================================================================
-- NEW: CUSTOM PROMO / BROADCAST (AMHARIC / AFAAN OROMO SUPPORT)
+- CUSTOM PROMO / BROADCAST (AMHARIC / AFAAN OROMO SUPPORT)
 - ========================================================================= */
 function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl): array {
     $cleanGroup = normalizeBonusTarget($targetGroup);
@@ -1424,7 +1424,7 @@ function parseAdminCallback(string $data, string $fallbackText = ''): ?array {
 }
 
 /* =========================================================================
-- 1. HANDLE INLINE BUTTON CLICKS (DEPOSIT/WITHDRAW METHOD, PROMO, BONUS, APPROVALS)
+- 1. HANDLE INLINE BUTTON CLICKS
 - ========================================================================= */
 if (isset($update['callback_query']) && is_array($update['callback_query'])) {
     $cb         = $update['callback_query'];
@@ -1557,7 +1557,8 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                                     . "• `<telegram_id>` → Specific player\n\n"
                                     . "You can write your promo in Amharic or Afaan Oromo with emojis.\n"
                                     . "Example:\n"
-                                    . "`/broadcast all 🏆 SMART BINGO — እምነት፣ ግልጽነት እና ደስታ!`",
+                                    . "`/broadcast all 🏆 SMART BINGO — እምነት፣ ግልጽነት እና ደስታ!`\n"
+                                    . "`/broadcast all 🏆 SMART BINGO — Kaardii keessan filadhaa, taphadhaa, badhaafamaa!`",
                     'parse_mode'   => 'Markdown',
                     'reply_markup' => ['inline_keyboard' => []],
                 ]);
