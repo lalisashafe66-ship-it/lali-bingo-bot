@@ -338,7 +338,6 @@ function ensureDepositStateSchema(PDO $pdo): void {
 }
 
 function setUserBotState(PDO $pdo, string $telegramId, string $stateKey): void {
-    ensureDepositStateSchema($pdo);
     $ts = nowTimestampText();
     if (isPostgresPdo($pdo)) {
         $pdo->prepare("
@@ -355,7 +354,6 @@ function setUserBotState(PDO $pdo, string $telegramId, string $stateKey): void {
 }
 
 function getUserBotState(PDO $pdo, string $telegramId): string {
-    ensureDepositStateSchema($pdo);
     $stmt = $pdo->prepare("SELECT state_key FROM user_bot_states WHERE telegram_id = ? LIMIT 1");
     $stmt->execute([$telegramId]);
     return (string)($stmt->fetchColumn() ?: '');
@@ -464,7 +462,6 @@ function ensureReferralSchema(PDO $pdo): void {
 }
 
 function buildRecentInvitesText(PDO $pdo, int $limit = 10): string {
-    ensureReferralSchema($pdo);
     $limit = max(1, min(25, $limit));
 
     $sql = "
@@ -1408,9 +1405,6 @@ function parseAdminCallback(string $data, string $fallbackText = ''): ?array {
     ];
 }
 
-/* =========================================================================
-- 1. HANDLE INLINE BUTTON CLICKS
-- ========================================================================= */
 if (isset($update['callback_query']) && is_array($update['callback_query'])) {
     $cb         = $update['callback_query'];
     $cbId       = (string)($cb['id'] ?? '');
@@ -2167,9 +2161,6 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
     exit;
 }
 
-/* =========================================================================
-- 2. HANDLE NORMAL MESSAGES, COMMANDS, REFERRALS & BOTTOM MENU BUTTONS
-- ========================================================================= */
 $message = $update['message'] ?? $update['edited_message'] ?? null;
 if (!is_array($message)) {
     http_response_code(200);
