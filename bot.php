@@ -37,7 +37,7 @@ if ($token === '') {
 }
 
 function schemaAlreadyChecked(): bool {
-    $flag = sys_get_temp_dir() . '/smart_bingo_schema_bot_v3.ok';
+    $flag = sys_get_temp_dir() . '/smart_bingo_schema_bot_v4.ok';
     if (is_file($flag) && (time() - (int)@filemtime($flag)) < 3600) {
         return true;
     }
@@ -974,7 +974,32 @@ function broadcastPromoToPlayers(PDO $pdo, string $token, string $targetGroup, s
     ];
 }
 
-function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl, int $batchSize = 200): array {
+function buildBilingualCustomPromoText(): string {
+    $amharic = "💚🏆 SMART BINGO — እምነት፣ ግልጽነት እና ደስታ!\n\n"
+             . "💚 ውድ SMART BINGO ቤተሰቦች!\n\n"
+             . "🏆 SMART BINGO ታማኝነትን እና የተጫዋቾቹን እምነት በቀዳሚነት ያስቀምጣል!\n\n"
+             . "💚 SMART BINGO ግብይቶችዎ በግልጽነት ይከናወናሉ።\n\n"
+             . "💰 ገቢ ማድረግ — በቀላሉ እና በደህና ገቢ ያድርጉ።\n\n"
+             . "💸 ማውጣት — ያሸነፉትን ገንዘብ በተዘጋጀው የማውጫ ሂደት ይጠይቁ።\n\n"
+             . "🤝 እምነትዎ ለእኛ ትልቅ ኃላፊነት ነው! የተጫዋቾቻችንን እርካታ እና ግልጽ አገልግሎት እንጠብቃለን።\n\n"
+             . "🎮 ካርቴላዎን ይምረጡ፣ ጨዋታውን ይቀላቀሉ እና ይደሰቱ!\n\n"
+             . "❤️ SMART BINGO-ጨዋታው በእጅዎ!";
+
+    $oromo = "💚🏆 SMART BINGO — Amanamummaa, Iftoominaa fi Gammachuu!\n\n"
+           . "💚 Maatii SMART BINGO Kabajamoo!\n\n"
+           . "🏆 SMART BINGON amanamummaa fi amantaa taphattoota isaa dursa kennee ilaala!\n\n"
+           . "💚 Sochiin maallaqaa keessan SMART BINGO keessatti iftoomina guutuun raawwatama.\n\n"
+           . "💰 Akkaataa Salphaa ta'e Menu irraa Deposit jedhu filachuuni fi nageenyaan maallaqa keessan galchadhaa.\n\n"
+           . "💸 Maallaqa Baasuu — Akkaataa salphaa ta'een tapha yeroo injifattan karaa adeemsa baasii (WITHDRAW) qophaa'e CUQAASUUN baafadhaa.\n\n"
+           . "🤝 Amanamummaan keessan itti gaafatamummaa guddaa nuuf ta'eera! Quufinsa taphattoota keenyaa fi tajaajila iftoomina qabu eegsisuuf ni hojjenna.\n\n"
+           . "🎮 Kaardii BINGO keessan filadhaa, taphaatti makamaa, gammadaa!\n\n"
+           . "❤️ SMART BINGO — Taphadhaa carraa keessan yaalaa, abbaa carraas ta'aa!\n\n"
+           . "Maamilummaa keessaniif galatoomaa!";
+
+    return $amharic . "\n\n━━━━━━━━━━━━━━━━━━━━\n\n" . $oromo;
+}
+
+function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl, int $batchSize = 200, int $offset = 0): array {
     $cleanGroup = normalizeBonusTarget($targetGroup);
     $playerIds = resolveBonusTargetPlayerIds($pdo, $cleanGroup);
 
@@ -983,7 +1008,7 @@ function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, st
     }
 
     $totalMatched = count($playerIds);
-    $batchIds = array_slice($playerIds, 0, $batchSize);
+    $batchIds = array_slice($playerIds, $offset, $batchSize);
 
     $playKeyboard = [
         'inline_keyboard' => [[
@@ -1004,6 +1029,7 @@ function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, st
         'total_matched' => $totalMatched,
         'sent_count'    => $sentCount,
         'batch_size'    => count($batchIds),
+        'offset'        => $offset,
     ];
 }
 
@@ -1282,6 +1308,10 @@ function parseAdminCallback(string $data, string $fallbackText = ''): ?array {
         return ['kind' => 'custom_promo_menu'];
     }
 
+    if (preg_match('/^custom_promo_next:(\d+)$/i', $trimmed, $m)) {
+        return ['kind' => 'custom_promo_next', 'offset' => (int)$m[1]];
+    }
+
     if ($trimmed === 'open_dep_promo_menu') {
         return ['kind' => 'open_dep_promo_menu'];
     }
@@ -1528,29 +1558,99 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
         }
 
         if ($parsed['kind'] === 'custom_promo_menu') {
+            $promoText = buildBilingualCustomPromoText();
+
             tgPost($token, 'answerCallbackQuery', [
                 'callback_query_id' => $cbId,
-                'text'              => 'Type a custom promo command',
+                'text'              => 'Broadcasting SMART BINGO promo...',
                 'show_alert'        => false,
             ]);
+
+            $res = broadcastCustomMessage($pdo, $token, 'all', $promoText, $webAppUrl, 200, 0);
+
+            $replyText = "📢 SMART BINGO Custom Promo Broadcast\n\n"
+                       . "• Message: Amharic + Afaan Oromo SMART BINGO Promo\n"
+                       . "• Sent now: {$res['sent_count']} players\n"
+                       . "• Total players: {$res['total_matched']}\n\n";
+
+            $keyboard = ['inline_keyboard' => []];
+            if ($res['offset'] + $res['batch_size'] < $res['total_matched']) {
+                $nextOffset = $res['offset'] + $res['batch_size'];
+                $remaining = $res['total_matched'] - $nextOffset;
+                $replyText .= "Remaining players not yet sent in this batch: {$remaining}\n"
+                            . "Tap below to send to the next batch.";
+                $keyboard = [
+                    'inline_keyboard' => [[
+                        ['text' => '📢 Send Next Batch', 'callback_data' => "custom_promo_next:{$nextOffset}"],
+                    ]],
+                ];
+            } else {
+                $replyText .= "✅ All matched players have received the promo.";
+            }
 
             if ($adminMsgId > 0) {
                 tgPost($token, 'editMessageText', [
                     'chat_id'      => $adminChat,
                     'message_id'   => $adminMsgId,
-                    'text'         => "📢 SMART BINGO — Custom Promo Broadcast (AM / OR)\n\n"
-                                    . "Type the command in the chat:\n"
-                                    . "/broadcast all <Your message>\n\n"
-                                    . "• all → All players\n"
-                                    . "• new → Newcomers\n"
-                                    . "• zero → 0.00 balance players\n"
-                                    . "• <telegram_id> → Specific player\n\n"
-                                    . "You can write your promo in Amharic or Afaan Oromo with emojis.\n\n"
-                                    . "Example (Amharic):\n"
-                                    . "/broadcast all 💚🏆 SMART BINGO — እምነት፣ ግልጽነት እና ደስታ!\n\n"
-                                    . "Example (Afaan Oromo):\n"
-                                    . "/broadcast all 💚🏆 SMART BINGO — Amanamummaa, Iftoominaa fi Gammachuu!",
-                    'reply_markup' => ['inline_keyboard' => []],
+                    'text'         => $replyText,
+                    'reply_markup' => $keyboard,
+                ]);
+            } else {
+                tgPost($token, 'sendMessage', [
+                    'chat_id'      => $adminChat,
+                    'text'         => $replyText,
+                    'reply_markup' => $keyboard,
+                ]);
+            }
+
+            http_response_code(200);
+            echo "OK";
+            exit;
+        }
+
+        if ($parsed['kind'] === 'custom_promo_next') {
+            $offset = max(0, (int)$parsed['offset']);
+            $promoText = buildBilingualCustomPromoText();
+
+            tgPost($token, 'answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => 'Sending next batch...',
+                'show_alert'        => false,
+            ]);
+
+            $res = broadcastCustomMessage($pdo, $token, 'all', $promoText, $webAppUrl, 200, $offset);
+
+            $replyText = "📢 SMART BINGO Custom Promo Broadcast\n\n"
+                       . "• Sent now: {$res['sent_count']} players (from offset {$offset})\n"
+                       . "• Total players: {$res['total_matched']}\n\n";
+
+            $keyboard = ['inline_keyboard' => []];
+            if ($res['offset'] + $res['batch_size'] < $res['total_matched']) {
+                $nextOffset = $res['offset'] + $res['batch_size'];
+                $remaining = $res['total_matched'] - $nextOffset;
+                $replyText .= "Remaining players: {$remaining}\n"
+                            . "Tap below to send to the next batch.";
+                $keyboard = [
+                    'inline_keyboard' => [[
+                        ['text' => '📢 Send Next Batch', 'callback_data' => "custom_promo_next:{$nextOffset}"],
+                    ]],
+                ];
+            } else {
+                $replyText .= "✅ All matched players have received the promo.";
+            }
+
+            if ($adminMsgId > 0) {
+                tgPost($token, 'editMessageText', [
+                    'chat_id'      => $adminChat,
+                    'message_id'   => $adminMsgId,
+                    'text'         => $replyText,
+                    'reply_markup' => $keyboard,
+                ]);
+            } else {
+                tgPost($token, 'sendMessage', [
+                    'chat_id'      => $adminChat,
+                    'text'         => $replyText,
+                    'reply_markup' => $keyboard,
                 ]);
             }
 
