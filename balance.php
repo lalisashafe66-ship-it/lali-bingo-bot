@@ -16,8 +16,10 @@ if ($telegramId === '' || $telegramId === 'undefined' || $telegramId === 'null')
 
 try {
     $pdo = getBingoPdo();
-    $stmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-    $stmt->execute([$telegramId]);
+    
+    // FIX: Search by BOTH telegram_id and chat_id to prevent 0.00 balance issues
+    $stmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+    $stmt->execute([$telegramId, $telegramId]);
     $player = $stmt->fetch(PDO::FETCH_ASSOC);
 
     $balance = $player ? round((float)$player['balance'], 2) : 0.00;
