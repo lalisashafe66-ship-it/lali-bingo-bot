@@ -1539,7 +1539,23 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                     'message_id'   => $adminMsgId,
                     'text'         => "📢 SMART BINGO — Custom Promo Broadcast (AM / OR)\n\n"
                                     . "Type the command in the chat:\n"
-                                    . "`/broadcast all <Your message>`\n\n"
+                                    . "`/broadcast all <💚🏆 ቢንጎራ — እምነት፣ ግልጽነት እና ደስታ!
+
+💚 ውድ የ SMART BINGO ቤተሰቦች!
+
+🏆 SMART BINGO ታማኝነትን እና የተጫዋቾቹን እምነት በቀዳሚነት ያስቀምጣል!
+
+💚 SMART BINGO ግብይቶችዎ በግልጽነት ይከናወናሉ።
+
+💰 ገቢ ማድረግ — በቀላሉ እና በደህና ገቢ ያድርጉ።
+
+💸 ማውጣት — ያሸነፉትን ገንዘብ በተዘጋጀው የማውጫ ሂደት ይጠይቁ።
+
+🤝 እምነትዎ ለእኛ ትልቅ ኃላፊነት ነው! የተጫዋቾቻችንን እርካታ እና ግልጽ አገልግሎት እንጠብቃለን።
+
+🎮 ካርቴላዎን ይምረጡ፣ ጨዋታውን ይቀላቀሉ እና ይደሰቱ!
+
+❤️ SMART BINGO — ጨዋታው በእጅዎ!>`\n\n"
                                     . "• `all` → All players (sent in batches of 80 to avoid timeout)\n"
                                     . "• `new` → Newcomers\n"
                                     . "• `zero` → 0.00 balance players\n"
