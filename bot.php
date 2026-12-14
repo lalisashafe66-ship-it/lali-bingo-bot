@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 ignore_user_abort(true);
-set_time_limit(120);
+set_time_limit(60);
 
 require_once __DIR__ . '/db.php';
 
@@ -34,6 +34,15 @@ if ($token === '') {
     http_response_code(200);
     echo "MISSING_TOKEN";
     exit;
+}
+
+function schemaAlreadyChecked(): bool {
+    $flag = sys_get_temp_dir() . '/smart_bingo_schema_bot_v2.ok';
+    if (is_file($flag) && (time() - (int)@filemtime($flag)) < 3600) {
+        return true;
+    }
+    @file_put_contents($flag, '1');
+    return false;
 }
 
 function nowTimestampText(): string {
@@ -148,12 +157,6 @@ function extractWithdrawAccount(string $detailsText): string {
 }
 
 function ensureWithdrawalsSchema(PDO $pdo): void {
-    static $checked = false;
-    if ($checked) {
-        return;
-    }
-    $checked = true;
-
     try {
         clearAbortedPdo($pdo);
         if (!tableExists($pdo, 'withdrawals')) {
@@ -275,12 +278,6 @@ function insertWithdrawalRecord(PDO $pdo, string $telegramId, string $methodLabe
 }
 
 function ensureDepositStateSchema(PDO $pdo): void {
-    static $checked = false;
-    if ($checked) {
-        return;
-    }
-    $checked = true;
-
     try {
         clearAbortedPdo($pdo);
         if (isPostgresPdo($pdo)) {
@@ -426,12 +423,6 @@ function parseWithdrawAmountFromText(string $input): float {
 }
 
 function ensureReferralSchema(PDO $pdo): void {
-    static $checked = false;
-    if ($checked) {
-        return;
-    }
-    $checked = true;
-
     try {
         clearAbortedPdo($pdo);
         if (isPostgresPdo($pdo)) {
@@ -528,8 +519,8 @@ function addLedger(PDO $pdo, string $telegramId, ?int $roomId, string $type, flo
 }
 
 function getPlayerChatTarget(PDO $pdo, string $telegramId): string {
-    $stmt = $pdo->prepare("SELECT chat_id FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-    $stmt->execute([$telegramId]);
+    $stmt = $pdo->prepare("SELECT chat_id FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+    $stmt->execute([$telegramId, $telegramId]);
     $chatId = trim((string)($stmt->fetchColumn() ?: ''));
     return $chatId !== '' ? $chatId : $telegramId;
 }
@@ -691,12 +682,6 @@ function buildBonusAlertKeyboard(string $targetSpec = 'all'): array {
 }
 
 function ensureDepositPromoSchema(PDO $pdo): void {
-    static $checked = false;
-    if ($checked) {
-        return;
-    }
-    $checked = true;
-
     try {
         clearAbortedPdo($pdo);
         if (isPostgresPdo($pdo)) {
@@ -748,7 +733,6 @@ function ensureDepositPromoSchema(PDO $pdo): void {
 }
 
 function getActiveDepositPromo(PDO $pdo): array {
-    ensureDepositPromoSchema($pdo);
     $row = $pdo->query("SELECT target_group, active, last_posted_at, last_posted_group, updated_at FROM deposit_promos WHERE id = 1 LIMIT 1")
                ->fetch(PDO::FETCH_ASSOC);
     if (!$row) {
@@ -770,7 +754,6 @@ function getActiveDepositPromo(PDO $pdo): array {
 }
 
 function setDepositPromoConfig(PDO $pdo, bool $active, string $targetGroup): array {
-    ensureDepositPromoSchema($pdo);
     $cur = getActiveDepositPromo($pdo);
     $cleanTarget = normalizeBonusTarget($targetGroup);
     $actInt = $active ? 1 : 0;
@@ -798,7 +781,6 @@ function setDepositPromoConfig(PDO $pdo, bool $active, string $targetGroup): arr
 }
 
 function markDepositPromoPosted(PDO $pdo, string $targetGroup): void {
-    ensureDepositPromoSchema($pdo);
     $cur = getActiveDepositPromo($pdo);
     $ts = nowTimestampText();
     $cleanGroup = normalizeBonusTarget($targetGroup);
@@ -995,9 +977,6 @@ function broadcastPromoToPlayers(PDO $pdo, string $token, string $targetGroup, s
     ];
 }
 
-/* =========================================================================
-- CUSTOM PROMO / BROADCAST WITH BATCHING (Fixes Render timeout for 1000+ players)
-- ========================================================================= */
 function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl, int $batchSize = 80): array {
     $cleanGroup = normalizeBonusTarget($targetGroup);
     $playerIds = resolveBonusTargetPlayerIds($pdo, $cleanGroup);
@@ -1048,8 +1027,8 @@ function notifyAndDepositBonus(
     clearAbortedPdo($pdo);
 
     try {
-        $stmt = $pdo->prepare("SELECT telegram_id, balance, first_name FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-        $stmt->execute([$targetPlayerId]);
+        $stmt = $pdo->prepare("SELECT telegram_id, balance, first_name FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+        $stmt->execute([$targetPlayerId, $targetPlayerId]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
         $canonicalId = $row ? (string)$row['telegram_id'] : $targetPlayerId;
@@ -1067,8 +1046,8 @@ function notifyAndDepositBonus(
         }
 
         $after = round($before + $amount, 2);
-        $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-            ->execute([$after, $ts, $canonicalId]);
+        $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?")
+            ->execute([$after, $ts, $canonicalId, $canonicalId]);
 
         $amtStr   = number_format($amount, 2);
         $afterStr = number_format($after, 2);
@@ -1163,7 +1142,6 @@ function applyJoinReferralBonus(
         return ['awarded' => false, 'reason' => 'invalid_or_self'];
     }
 
-    ensureReferralSchema($pdo);
     clearAbortedPdo($pdo);
 
     try {
@@ -1173,15 +1151,15 @@ function applyJoinReferralBonus(
             return ['awarded' => false, 'reason' => 'already_referred'];
         }
 
-        $pNewStmt = $pdo->prepare("SELECT referred_by FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-        $pNewStmt->execute([$newUserId]);
+        $pNewStmt = $pdo->prepare("SELECT referred_by FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+        $pNewStmt->execute([$newUserId, $newUserId]);
         $existingRef = trim((string)($pNewStmt->fetchColumn() ?: ''));
         if ($existingRef !== '') {
             return ['awarded' => false, 'reason' => 'existing_referrer'];
         }
 
-        $pRefStmt = $pdo->prepare("SELECT balance, invites_count, first_name FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-        $pRefStmt->execute([$referrerId]);
+        $pRefStmt = $pdo->prepare("SELECT balance, invites_count, first_name FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+        $pRefStmt->execute([$referrerId, $referrerId]);
         $refRow = $pRefStmt->fetch(PDO::FETCH_ASSOC);
         $ts = nowTimestampText();
         if (!$refRow) {
@@ -1196,8 +1174,8 @@ function applyJoinReferralBonus(
             $referrerName = trim((string)($refRow['first_name'] ?? 'Player')) ?: 'Player';
         }
 
-        $pdo->prepare("UPDATE players SET referred_by = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-            ->execute([$referrerId, $ts, $newUserId]);
+        $pdo->prepare("UPDATE players SET referred_by = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?")
+            ->execute([$referrerId, $ts, $newUserId, $newUserId]);
 
         $maxReferrals = defined('MAX_REFERRALS_PER_USER') ? MAX_REFERRALS_PER_USER : 2;
         $effectiveBonus = $bonusAmount > 0 ? round($bonusAmount, 2) : 5.00;
@@ -1205,8 +1183,8 @@ function applyJoinReferralBonus(
         $refAfter = round($refBefore + $actualBonus, 2);
         $newInvites = $refInvites + 1;
 
-        $pdo->prepare("UPDATE players SET balance = ?, invites_count = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-            ->execute([$refAfter, $newInvites, $ts, $referrerId]);
+        $pdo->prepare("UPDATE players SET balance = ?, invites_count = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?")
+            ->execute([$refAfter, $newInvites, $ts, $referrerId, $referrerId]);
 
         $pdo->prepare("INSERT INTO referrals (referrer_id, referred_id, bonus_amount, created_at) VALUES (?, ?, ?, ?)")
             ->execute([$referrerId, $newUserId, $actualBonus, $ts]);
@@ -1455,6 +1433,9 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
             setUserBotState($pdo, $fromId, 'awaiting_deposit_msg:' . $methodKey);
         }
 
+        if (!schemaAlreadyChecked()) {
+            ensureDepositPromoSchema($pdo);
+        }
         $promoCfg = getActiveDepositPromo($pdo);
         $promoLine = '';
         if (!empty($promoCfg['active']) && $fromId !== '' && isPlayerEligibleForPromo($pdo, $fromId, (string)$promoCfg['target_group'])) {
@@ -1539,6 +1520,13 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
 
     try {
         clearAbortedPdo($pdo);
+
+        if (!schemaAlreadyChecked()) {
+            ensureReferralSchema($pdo);
+            ensureDepositStateSchema($pdo);
+            ensureDepositPromoSchema($pdo);
+            ensureWithdrawalsSchema($pdo);
+        }
 
         if ($parsed === null) {
             throw new RuntimeException('Unrecognized callback action: ' . $data);
@@ -2210,10 +2198,12 @@ $replyMarkup = buildMainMenuKeyboard($webAppUrl, $isAdmin, $userId);
 try {
     $pdo = getBingoPdo();
     clearAbortedPdo($pdo);
-    ensureReferralSchema($pdo);
-    ensureDepositStateSchema($pdo);
-    ensureDepositPromoSchema($pdo);
-    ensureWithdrawalsSchema($pdo);
+    if (!schemaAlreadyChecked()) {
+        ensureReferralSchema($pdo);
+        ensureDepositStateSchema($pdo);
+        ensureDepositPromoSchema($pdo);
+        ensureWithdrawalsSchema($pdo);
+    }
     $player = registerOrGetUser($userId, $chatId, $firstName, $username);
     clearAbortedPdo($pdo);
     $balanceNum = (float)($player['balance'] ?? 0.0);
@@ -2299,7 +2289,6 @@ try {
                    . "Example: `0917461538 50`";
             $parseMode = 'Markdown';
         } else {
-            ensureWithdrawalsSchema($pdo);
             clearAbortedPdo($pdo);
             $ts = nowTimestampText();
 
