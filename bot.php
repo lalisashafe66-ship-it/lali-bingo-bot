@@ -37,7 +37,7 @@ if ($token === '') {
 }
 
 function schemaAlreadyChecked(): bool {
-    $flag = sys_get_temp_dir() . '/smart_bingo_schema_bot_v4.ok';
+    $flag = sys_get_temp_dir() . '/smart_bingo_schema_bot_v5.ok';
     if (is_file($flag) && (time() - (int)@filemtime($flag)) < 3600) {
         return true;
     }
