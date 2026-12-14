@@ -20,7 +20,7 @@ if (!is_array($update)) {
 }
 
 $token = trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: getenv('BOT_TOKEN') ?: ''));
-$adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '730967613'));
+$adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '710967613'));
 $webAppUrl = rtrim((string)(getenv('APP_URL') ?: 'https://lali-bingo-bot.onrender.com'), '/') . '/index.php';
 $referralBonusEtb = round((float)(getenv('REFERRAL_BONUS_ETB') ?: '5.00'), 2);
 const MAX_REFERRALS_PER_USER = 2; // Give 5.00 ETB referral bonus for first 2 invited players only
@@ -972,7 +972,7 @@ function broadcastPromoToPlayers(PDO $pdo, string $token, string $targetGroup, s
     $msg = buildPromoAnnouncementText($cleanGroup);
     $playKeyboard = [
         'inline_keyboard' => [[
-            ['text' => '🎮 Play Bingo', 'web_app' => ['url' => $webAppUrl]],
+            ['text' => '🎮 Play Smart Bingo', 'web_app' => ['url' => $webAppUrl]],
         ]],
     ];
 
@@ -989,6 +989,37 @@ function broadcastPromoToPlayers(PDO $pdo, string $token, string $targetGroup, s
         'total_matched' => count($playerIds),
         'sent_count'    => $sentCount,
         'group_label'   => formatBonusTargetLabel($cleanGroup),
+    ];
+}
+
+/* =========================================================================
+- NEW: CUSTOM PROMO / BROADCAST (AMHARIC / AFAAN OROMO SUPPORT)
+- ========================================================================= */
+function broadcastCustomMessage(PDO $pdo, string $token, string $targetGroup, string $customText, string $webAppUrl): array {
+    $cleanGroup = normalizeBonusTarget($targetGroup);
+    $playerIds = resolveBonusTargetPlayerIds($pdo, $cleanGroup);
+
+    if (!$playerIds) {
+        return ['ok' => false, 'error' => 'No players found for this group.'];
+    }
+
+    $playKeyboard = [
+        'inline_keyboard' => [[
+            ['text' => '🎮 Play Smart Bingo', 'web_app' => ['url' => $webAppUrl]],
+        ]],
+    ];
+
+    $sentCount = 0;
+    foreach ($playerIds as $pid) {
+        if (sendPlayerNotification($pdo, $token, (string)$pid, $customText, $playKeyboard)) {
+            $sentCount++;
+        }
+    }
+
+    return [
+        'ok'            => true,
+        'total_matched' => count($playerIds),
+        'sent_count'    => $sentCount,
     ];
 }
 
@@ -1264,6 +1295,10 @@ function parseAdminCallback(string $data, string $fallbackText = ''): ?array {
         return ['kind' => 'recent_invites'];
     }
 
+    if ($trimmed === 'custom_promo_menu') {
+        return ['kind' => 'custom_promo_menu'];
+    }
+
     if ($trimmed === 'open_dep_promo_menu') {
         return ['kind' => 'open_dep_promo_menu'];
     }
@@ -1500,6 +1535,37 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
 
         if ($parsed === null) {
             throw new RuntimeException('Unrecognized callback action: ' . $data);
+        }
+
+        if ($parsed['kind'] === 'custom_promo_menu') {
+            tgPost($token, 'answerCallbackQuery', [
+                'callback_query_id' => $cbId,
+                'text'              => 'Type a custom promo command',
+                'show_alert'        => false,
+            ]);
+
+            if ($adminMsgId > 0) {
+                tgPost($token, 'editMessageText', [
+                    'chat_id'      => $adminChat,
+                    'message_id'   => $adminMsgId,
+                    'text'         => "📢 SMART BINGO — Custom Promo Broadcast (AM / OR)\n\n"
+                                    . "Type the command in the chat:\n"
+                                    . "`/broadcast all <Your message>`\n\n"
+                                    . "• `all` → All players\n"
+                                    . "• `new` → Newcomers\n"
+                                    . "• `zero` → 0.00 balance players\n"
+                                    . "• `<telegram_id>` → Specific player\n\n"
+                                    . "You can write your promo in Amharic or Afaan Oromo with emojis.\n"
+                                    . "Example:\n"
+                                    . "`/broadcast all 🏆 SMART BINGO — እምነት፣ ግልጽነት እና ደስታ!`",
+                    'parse_mode'   => 'Markdown',
+                    'reply_markup' => ['inline_keyboard' => []],
+                ]);
+            }
+
+            http_response_code(200);
+            echo "OK";
+            exit;
         }
 
         if ($parsed['kind'] === 'recent_invites') {
@@ -1921,8 +1987,8 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
             if ($isApprove) {
                 $pdo->beginTransaction();
 
-                $pStmt = $pdo->prepare("SELECT telegram_id, balance, chat_id FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-                $pStmt->execute([$targetPlayerId]);
+                $pStmt = $pdo->prepare("SELECT telegram_id, balance, chat_id FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+                $pStmt->execute([$targetPlayerId, $targetPlayerId]);
                 $pRow = $pStmt->fetch(PDO::FETCH_ASSOC);
 
                 if (!$pRow) {
@@ -1948,8 +2014,8 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                 $after = round($before + $amount, 2);
                 $finalAfter = round($after + $promoBonus, 2);
 
-                $updBal = $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?");
-                $updBal->execute([$finalAfter, $ts, $canonicalPlayerId]);
+                $updBal = $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?");
+                $updBal->execute([$finalAfter, $ts, $canonicalPlayerId, $canonicalPlayerId]);
 
                 if ($depTable !== null && $recId > 0) {
                     $pdo->prepare("UPDATE {$depTable} SET status = 'approved', amount = ? WHERE id = ?")->execute([$amount, $recId]);
@@ -2033,8 +2099,8 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                 if ($recId > 0 && $hasWithdrawals) {
                     $pdo->prepare("UPDATE withdrawals SET status = 'approved' WHERE id = ?")->execute([$recId]);
                 }
-                $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-                $bStmt->execute([$targetPlayerId]);
+                $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+                $bStmt->execute([$targetPlayerId, $targetPlayerId]);
                 $curBal = round((float)($bStmt->fetchColumn() ?: 0.0), 2);
                 $pdo->commit();
 
@@ -2045,13 +2111,13 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                               . "Current Balance: " . number_format($curBal, 2) . " ETB";
             } else {
                 $pdo->beginTransaction();
-                $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-                $bStmt->execute([$targetPlayerId]);
+                $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+                $bStmt->execute([$targetPlayerId, $targetPlayerId]);
                 $before = round((float)($bStmt->fetchColumn() ?: 0.0), 2);
                 $after  = round($before + $amount, 2);
 
-                $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-                    ->execute([$after, $ts, $targetPlayerId]);
+                $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?")
+                    ->execute([$after, $ts, $targetPlayerId, $targetPlayerId]);
 
                 if ($recId > 0 && $hasWithdrawals) {
                     $pdo->prepare("UPDATE withdrawals SET status = 'rejected' WHERE id = ?")->execute([$recId]);
@@ -2228,8 +2294,8 @@ try {
             clearAbortedPdo($pdo);
             $ts = nowTimestampText();
 
-            $pLock = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? LIMIT 1");
-            $pLock->execute([(string)$userId]);
+            $pLock = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+            $pLock->execute([(string)$userId, (string)$userId]);
             $rawBal = $pLock->fetchColumn();
 
             if ($rawBal === false) {
@@ -2246,9 +2312,9 @@ try {
                     $deduct = $pdo->prepare("
                         UPDATE players
                         SET balance = balance - ?, updated_at = ?
-                        WHERE CAST(telegram_id AS TEXT) = ? AND COALESCE(balance, 0) >= ?
+                        WHERE (CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?) AND COALESCE(balance, 0) >= ?
                     ");
-                    $deduct->execute([$wdAmount, $ts, (string)$userId, $wdAmount]);
+                    $deduct->execute([$wdAmount, $ts, (string)$userId, (string)$userId, $wdAmount]);
 
                     if ($deduct->rowCount() < 1) {
                         $reply = "Insufficient balance for withdrawal.\n"
@@ -2260,8 +2326,8 @@ try {
                         } catch (Throwable $insErr) {
                             clearAbortedPdo($pdo);
                             try {
-                                $pdo->prepare("UPDATE players SET balance = balance + ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-                                    ->execute([$wdAmount, nowTimestampText(), (string)$userId]);
+                                $pdo->prepare("UPDATE players SET balance = balance + ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?")
+                                    ->execute([$wdAmount, nowTimestampText(), (string)$userId, (string)$userId]);
                             } catch (Throwable $refundErr) {
                             }
                             throw $insErr;
@@ -2315,6 +2381,19 @@ try {
                . "Your Invite Link: {$inviteLink}"
                . $refBonusNote . "\n\n"
                . "Tap Play Bingo below or use the menu buttons.";
+    } elseif ($isAdmin && preg_match('/^\/broadcast\s+(all|new|zero|\d+)\s+(.+)$/is', $text, $broadcastMatch)) {
+        $targetGroup = (string)$broadcastMatch[1];
+        $customMessage = trim((string)$broadcastMatch[2]);
+
+        $res = broadcastCustomMessage($pdo, $token, $targetGroup, $customMessage, $webAppUrl);
+
+        if (!empty($res['ok'])) {
+            $reply = "📢 SMART BINGO Broadcast Sent Successfully!\n\n"
+                   . "• Target Group: " . formatBonusTargetLabel(normalizeBonusTarget($targetGroup)) . "\n"
+                   . "• Delivered to: {$res['sent_count']} / {$res['total_matched']} players";
+        } else {
+            $reply = "❌ Broadcast Failed: " . ($res['error'] ?? 'Unknown error');
+        }
     } elseif ($isAdmin && preg_match('/^\/invites(?:\s+(\d+))?$/i', $text, $invMatch)) {
         $lim = isset($invMatch[1]) ? (int)$invMatch[1] : 10;
         $reply = buildRecentInvitesText($pdo, $lim);
@@ -2469,7 +2548,8 @@ try {
                            . "• Join Referrals: {$refTotal}\n"
                            . "• Pending Withdrawals: {$wPending}\n"
                            . "• Deposit Promo (50/100): {$promoStatus}\n\n"
-                           . "Tap below to manage Bonus Alerts, Deposit Promo, or view Recent Invites, or use:\n"
+                           . "Tap below to manage Bonus Alerts, Deposit Promo, Custom Promo (AM/OR), or view Recent Invites, or use:\n"
+                           . "• /broadcast <all|new|zero|id> <message>\n"
                            . "• /invites [limit]\n"
                            . "• /bonusmenu [all|new|zero|<telegram_id>]\n"
                            . "• /bonus10 | /bonus20 | /bonus50 <all|new|zero|<telegram_id>> [note]";
@@ -2482,6 +2562,9 @@ try {
                             [
                                 ['text' => '💸 Deposit Promo (50/100)', 'callback_data' => 'open_dep_promo_menu'],
                                 ['text' => '📢 Post Promo (2h)', 'callback_data' => 'post_dep_promo_now'],
+                            ],
+                            [
+                                ['text' => '📢 Custom Promo (AM/OR)', 'callback_data' => 'custom_promo_menu'],
                             ],
                         ],
                     ];
