@@ -45,7 +45,7 @@ function buildPgsqlDsnAndAuth(): ?array
         }
 
         return [
-            'dsn'  => "pgsql:host={$host};port={$port};dbname={$dbName};sslmode={$sslMode}",
+            'dsn'  => "pgsql:host={$host};port={$port};dbname={$dbName};sslmode={$sslMode};connect_timeout=10",
             'user' => $user,
             'pass' => $pass,
         ];
@@ -67,7 +67,7 @@ function buildPgsqlDsnAndAuth(): ?array
     }
 
     return [
-        'dsn'  => "pgsql:host={$host};port={$port};dbname={$dbName};sslmode={$sslMode}",
+        'dsn'  => "pgsql:host={$host};port={$port};dbname={$dbName};sslmode={$sslMode};connect_timeout=10",
         'user' => $user,
         'pass' => $pass,
     ];
@@ -288,6 +288,7 @@ function getBingoPdo(): PDO
         $pdo = new PDO($pgConfig['dsn'], $pgConfig['user'], $pgConfig['pass'], [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_PERSISTENT         => true, // Reuse Neon connection!
         ]);
         ensureBingoSchema($pdo, true);
         return $pdo;
@@ -300,11 +301,10 @@ function getBingoPdo(): PDO
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
 
-    // --- OPTIMIZED SQLITE SETTINGS TO PREVENT TIMEOUTS ---
-    $pdo->exec("PRAGMA journal_mode = WAL;"); // Write-Ahead Logging allows concurrent readers/writers
-    $pdo->exec("PRAGMA synchronous = NORMAL;"); // Faster writes without risking corruption
-    $pdo->exec("PRAGMA busy_timeout = 10000;"); // Wait up to 10 seconds if DB is locked (was 5)
-    $pdo->exec("PRAGMA temp_store = MEMORY;"); // Keep temp tables in memory
+    $pdo->exec("PRAGMA journal_mode = WAL;");
+    $pdo->exec("PRAGMA synchronous = NORMAL;");
+    $pdo->exec("PRAGMA busy_timeout = 10000;");
+    $pdo->exec("PRAGMA temp_store = MEMORY;");
 
     ensureBingoSchema($pdo, false);
 
@@ -323,40 +323,42 @@ function registerOrGetUser(int $telegramId, int $chatId, string $firstName, stri
     $cid = (string)$chatId;
     $now = gmdate('Y-m-d H:i:s');
 
-    $stmt = $pdo->prepare("SELECT * FROM players WHERE telegram_id = :tid LIMIT 1");
-    $stmt->execute([':tid' => $tid]);
+    $stmt = $pdo->prepare("SELECT * FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+    $stmt->execute([$tid, $tid]);
     $existing = $stmt->fetch();
 
     if ($existing) {
         $upd = $pdo->prepare("
             UPDATE players
-            SET chat_id = :cid,
-                first_name = :fname,
-                username = :uname,
-                updated_at = :now
-            WHERE telegram_id = :tid
+            SET chat_id = ?,
+                first_name = ?,
+                username = ?,
+                updated_at = ?
+            WHERE CAST(telegram_id AS TEXT) = ?
         ");
         $upd->execute([
-            ':cid'   => $cid,
-            ':fname' => $firstName !== '' ? $firstName : $existing['first_name'],
-            ':uname' => $username,
-            ':now'   => $now,
-            ':tid'   => $tid,
+            $cid,
+            $firstName !== '' ? $firstName : $existing['first_name'],
+            $username,
+            $now,
+            $existing['telegram_id'],
         ]);
-    } else {
-        $ins = $pdo->prepare("
-            INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, created_at, updated_at)
-            VALUES (:tid, :cid, :fname, :uname, '', 0.0, :now, :now)
-        ");
-        $ins->execute([
-            ':tid'   => $tid,
-            ':cid'   => $cid,
-            ':fname' => $firstName !== '' ? $firstName : 'Player',
-            ':uname' => $username,
-            ':now'   => $now,
-        ]);
+        return $existing;
     }
 
-    $stmt->execute([':tid' => $tid]);
+    $ins = $pdo->prepare("
+        INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, created_at, updated_at)
+        VALUES (?, ?, ?, ?, '', 0.0, ?, ?)
+    ");
+    $ins->execute([
+        $tid,
+        $cid,
+        $firstName !== '' ? $firstName : 'Player',
+        $username,
+        $now,
+        $now,
+    ]);
+
+    $stmt->execute([$tid, $tid]);
     return $stmt->fetch() ?: [];
 }
