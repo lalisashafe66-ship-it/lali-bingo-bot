@@ -160,19 +160,21 @@ try {
     $pdo->beginTransaction();
 
     $cleanName = $firstName !== '' ? $firstName : 'Player';
+    
+    // FIX: Insert chat_id along with telegram_id to match bot.php
     if ($isPgsql) {
         $pdo->prepare("
-            INSERT INTO players (telegram_id, first_name, phone, balance, created_at, updated_at)
-            VALUES (?, ?, 'WebUser', 0.00, ?, ?)
+            INSERT INTO players (telegram_id, chat_id, first_name, phone, balance, created_at, updated_at)
+            VALUES (?, ?, ?, 'WebUser', 0.00, ?, ?)
             ON CONFLICT (telegram_id) DO UPDATE
             SET first_name = COALESCE(NULLIF(players.first_name, ''), EXCLUDED.first_name),
                 updated_at = EXCLUDED.updated_at
-        ")->execute([$telegramId, $cleanName, $ts, $ts]);
+        ")->execute([$telegramId, $telegramId, $cleanName, $ts, $ts]);
     } else {
         $pdo->prepare("
-            INSERT OR IGNORE INTO players (telegram_id, first_name, phone, balance, created_at, updated_at)
-            VALUES (?, ?, 'WebUser', 0.00, ?, ?)
-        ")->execute([$telegramId, $cleanName, $ts, $ts]);
+            INSERT OR IGNORE INTO players (telegram_id, chat_id, first_name, phone, balance, created_at, updated_at)
+            VALUES (?, ?, ?, 'WebUser', 0.00, ?, ?)
+        ")->execute([$telegramId, $telegramId, $cleanName, $ts, $ts]);
         $pdo->prepare("
             UPDATE players
             SET first_name = CASE WHEN first_name IS NULL OR first_name = '' THEN ? ELSE first_name END,
@@ -181,8 +183,9 @@ try {
         ")->execute([$cleanName, $ts, $telegramId]);
     }
 
-    $balStmt = $pdo->prepare("SELECT balance FROM players WHERE telegram_id = ?");
-    $balStmt->execute([$telegramId]);
+    // FIX: Search for balance by BOTH telegram_id and chat_id
+    $balStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+    $balStmt->execute([$telegramId, $telegramId]);
     $currentBal = round((float)($balStmt->fetchColumn() ?: 0.00), 2);
 
     $uniqueRef = $txRef !== '' ? $txRef : ('DEP-' . strtoupper(bin2hex(random_bytes(4))));
