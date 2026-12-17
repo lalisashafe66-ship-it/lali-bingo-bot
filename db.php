@@ -1,320 +1,364 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . '/db.php';
-
-header('Content-Type: application/json; charset=utf-8');
-
-$token   = trim((string)(getenv('TELEGRAM_BOT_TOKEN') ?: getenv('BOT_TOKEN') ?: ''));
-$adminId = trim((string)(getenv('ADMIN_TELEGRAM_ID') ?: getenv('ADMIN_ID') ?: '710967613'));
-
-function tgApi(string $token, string $method, array $payload): array {
-    if ($token === '') {
-        return ['ok' => false, 'error' => 'Missing bot token'];
+function getEnvConfigValue(array $keys): string
+{
+    foreach ($keys as $key) {
+        $raw = getenv($key);
+        if ($raw === false || $raw === '') {
+            $raw = $_ENV[$key] ?? $_SERVER[$key] ?? '';
+        }
+        $val = trim((string)$raw);
+        if ($val !== '') {
+            return trim($val, "'");
+        }
     }
-    $ch = curl_init("https://api.telegram.org/bot{$token}/{$method}");
-    curl_setopt_array($ch, [
-        CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => json_encode($payload),
-        CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT        => 15,
-    ]);
-    $resp = curl_exec($ch);
-    $err  = curl_error($ch);
-    curl_close($ch);
-
-    if ($err !== '') {
-        return ['ok' => false, 'error' => $err];
-    }
-    $decoded = json_decode((string)$resp, true);
-    return is_array($decoded) ? $decoded : ['ok' => false];
+    return '';
 }
 
-function tableExistsCompat(PDO $pdo, string $table): bool {
-    if (!preg_match('/^[a-zA-Z0-9_]+$/', $table)) {
-        return false;
-    }
-    $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
-    if ($driver === 'pgsql') {
-        $stmt = $pdo->prepare("
-            SELECT 1
-            FROM information_schema.tables
-            WHERE table_schema = 'public' AND table_name = ?
-            LIMIT 1
-        ");
-        $stmt->execute([$table]);
-        return (bool)$stmt->fetchColumn();
-    }
-    $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1");
-    $stmt->execute([$table]);
-    return (bool)$stmt->fetchColumn();
-}
+function buildPgsqlDsnAndAuth(): ?array
+{
+    $url = getEnvConfigValue(['DATABASE_URL', 'NEON_DATABASE_URL', 'POSTGRES_URL']);
 
-function forceCleanPgSession(PDO $pdo): void {
-    $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
-    if ($driver === 'pgsql') {
-        try {
-            $pdo->exec("ROLLBACK");
-        } catch (Throwable $e) {
-            // ignore: no active transaction
-        }
-    } else {
-        if ($pdo->inTransaction()) {
-            try {
-                $pdo->rollBack();
-            } catch (Throwable $e) {
-                // ignore
-            }
-        }
-    }
-}
-
-function getPlayerColumnMeta(PDO $pdo): array {
-    $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
-    if ($driver === 'pgsql') {
-        $stmt = $pdo->query("
-            SELECT column_name, is_nullable, column_default
-            FROM information_schema.columns
-            WHERE table_schema = 'public' AND table_name = 'players'
-        ");
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } else {
-        $stmt = $pdo->query("PRAGMA table_info(players)");
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    }
-    $meta = [];
-    foreach ($rows as $r) {
-        $name = (string)($r['column_name'] ?? $r['name'] ?? '');
-        if ($name !== '') {
-            $meta[$name] = $r;
-        }
-    }
-    return $meta;
-}
-
-function approveDepositById(PDO $pdo, int $txId): array {
-    if ($txId <= 0) {
-        throw new InvalidArgumentException("Invalid transaction ID: {$txId}");
-    }
-
-    forceCleanPgSession($pdo);
-    $pdo->beginTransaction();
-
-    try {
-        $stmt = $pdo->prepare("SELECT id, telegram_id, amount, status FROM transactions WHERE id = ? LIMIT 1 FOR UPDATE");
-        $stmt->execute([$txId]);
-        $tx = $stmt->fetch(PDO::FETCH_ASSOC);
-
-        if (!$tx) {
-            throw new RuntimeException("Transaction #{$txId} not found");
+    if ($url !== '') {
+        $parts = parse_url($url);
+        if (!is_array($parts) || empty($parts['host'])) {
+            throw new RuntimeException('Invalid PostgreSQL connection URL in environment.');
         }
 
-        $status = strtolower(trim((string)($tx['status'] ?? 'pending')));
-        if ($status !== '' && $status !== 'pending') {
-            $pdo->rollBack();
-            return ['ok' => false, 'already_processed' => true, 'status' => $status];
-        }
+        $host = (string)$parts['host'];
+        $port = isset($parts['port']) ? (int)$parts['port'] : 5432;
+        $dbName = isset($parts['path']) ? ltrim((string)$parts['path'], '/') : '';
+        $user = isset($parts['user']) ? urldecode((string)$parts['user']) : '';
+        $pass = isset($parts['pass']) ? urldecode((string)$parts['pass']) : '';
 
-        $playerId = preg_replace('/\D+/', '', trim((string)($tx['telegram_id'] ?? ''))) ?? '';
-        $amount   = round((float)($tx['amount'] ?? 0), 2);
-        if ($playerId === '' || $amount <= 0) {
-            throw new RuntimeException("Invalid player_id or amount on transaction #{$txId}");
-        }
-
-        $ts = gmdate('Y-m-d H:i:s');
-
-        $pStmt = $pdo->prepare("
-            SELECT telegram_id, balance, chat_id
-            FROM players
-            WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?
-            LIMIT 1
-        ");
-        $pStmt->execute([$playerId, $playerId]);
-        $player = $pStmt->fetch(PDO::FETCH_ASSOC);
-
-        $canonicalId = $playerId;
-
-        if (!$player) {
-            $pdo->exec("SAVEPOINT sp_create_player");
-            try {
-                $colMeta = getPlayerColumnMeta($pdo);
-
-                $insertCols = ['telegram_id', 'chat_id', 'first_name', 'balance'];
-                $insertVals = [$playerId, $playerId, 'Player', 0.0];
-
-                if (isset($colMeta['phone'])) {
-                    $insertCols[] = 'phone';
-                    $insertVals[] = 'WebUser';
-                }
-                if (isset($colMeta['created_at'])) {
-                    $insertCols[] = 'created_at';
-                    $insertVals[] = $ts;
-                }
-                if (isset($colMeta['updated_at'])) {
-                    $insertCols[] = 'updated_at';
-                    $insertVals[] = $ts;
-                }
-
-                $colSql = implode(', ', $insertCols);
-                $phSql  = implode(', ', array_fill(0, count($insertCols), '?'));
-                $pdo->prepare("INSERT INTO players ({$colSql}) VALUES ({$phSql})")
-                    ->execute($insertVals);
-
-                $pdo->exec("RELEASE SAVEPOINT sp_create_player");
-            } catch (Throwable $insErr) {
-                $pdo->exec("ROLLBACK TO SAVEPOINT sp_create_player");
-                throw new RuntimeException("Failed to create player {$playerId}: " . $insErr->getMessage(), 0, $insErr);
-            }
-            $before = 0.0;
-        } else {
-            $canonicalId = trim((string)$player['telegram_id']);
-            $before = round((float)($player['balance'] ?? 0.0), 2);
-            if (trim((string)($player['chat_id'] ?? '')) === '') {
-                $pdo->prepare("UPDATE players SET chat_id = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-                    ->execute([$canonicalId, $ts, $canonicalId]);
+        $sslMode = 'require';
+        if (!empty($parts['query'])) {
+            parse_str((string)$parts['query'], $queryParams);
+            if (!empty($queryParams['sslmode'])) {
+                $sslMode = (string)$queryParams['sslmode'];
             }
         }
 
-        $upd = $pdo->prepare("
-            UPDATE players
-            SET balance = ROUND((balance + ?)::numeric, 2), updated_at = ?
-            WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?
-            RETURNING balance
-        ");
-        $upd->execute([$amount, $ts, $canonicalId, $canonicalId]);
-        $afterFromDb = $upd->fetchColumn();
-        $after = ($afterFromDb !== false && $afterFromDb !== null)
-            ? round((float)$afterFromDb, 2)
-            : round($before + $amount, 2);
-
-        $pdo->prepare("UPDATE transactions SET status = 'approved' WHERE id = ?")
-            ->execute([$txId]);
-
-        if (tableExistsCompat($pdo, 'balance_ledger')) {
-            $pdo->exec("SAVEPOINT sp_ledger");
-            try {
-                $pdo->prepare("
-                    INSERT INTO balance_ledger
-                        (telegram_id, room_id, type, amount, balance_before, balance_after, note, created_at)
-                    VALUES (?, NULL, 'deposit', ?, ?, ?, ?, ?)
-                ")->execute([$canonicalId, $amount, $before, $after, "Deposit #{$txId} approved", $ts]);
-                $pdo->exec("RELEASE SAVEPOINT sp_ledger");
-            } catch (Throwable $ledgerErr) {
-                $pdo->exec("ROLLBACK TO SAVEPOINT sp_ledger");
-                error_log("balance_ledger insert skipped for tx {$txId}: " . $ledgerErr->getMessage());
-            }
+        if ($dbName === '') {
+            throw new RuntimeException('PostgreSQL database name is missing in DATABASE_URL.');
         }
-
-        $pdo->commit();
 
         return [
-            'ok'        => true,
-            'tx_id'     => $txId,
-            'player_id' => $canonicalId,
-            'amount'    => $amount,
-            'before'    => $before,
-            'after'     => $after,
+            'dsn'  => "pgsql:host={$host};port={$port};dbname={$dbName};sslmode={$sslMode};connect_timeout=10",
+            'user' => $user,
+            'pass' => $pass,
         ];
-    } catch (Throwable $e) {
-        forceCleanPgSession($pdo);
-        throw $e;
     }
+
+    $host = getEnvConfigValue(['PGHOST', 'DB_HOST']);
+    if ($host === '') {
+        return null;
+    }
+
+    $port = (int)(getEnvConfigValue(['PGPORT', 'DB_PORT']) ?: '5432');
+    $dbName = getEnvConfigValue(['PGDATABASE', 'DB_NAME']);
+    $user = getEnvConfigValue(['PGUSER', 'DB_USER']);
+    $pass = getEnvConfigValue(['PGPASSWORD', 'DB_PASS']);
+    $sslMode = getEnvConfigValue(['PGSSLMODE', 'DB_SSLMODE']) ?: 'require';
+
+    if ($dbName === '') {
+        throw new RuntimeException('PostgreSQL database name is missing.');
+    }
+
+    return [
+        'dsn'  => "pgsql:host={$host};port={$port};dbname={$dbName};sslmode={$sslMode};connect_timeout=10",
+        'user' => $user,
+        'pass' => $pass,
+    ];
 }
 
-$raw = file_get_contents('php://input');
-$update = json_decode($raw ?: '', true);
+function resolveBingoDbPath(): string
+{
+    $candidates = [];
 
-if (is_array($update) && isset($update['callback_query'])) {
-    $cb         = $update['callback_query'];
-    $cbId       = (string)($cb['id'] ?? '');
-    $fromId     = (string)($cb['from']['id'] ?? '');
-    $data       = trim((string)($cb['data'] ?? ''));
-    $adminChat  = (string)($cb['message']['chat']['id'] ?? $adminId);
-    $adminMsgId = isset($cb['message']['message_id']) ? (int)$cb['message']['message_id'] : 0;
-    $origText   = (string)($cb['message']['text'] ?? '');
-
-    if ($adminId !== '' && $fromId !== $adminId) {
-        tgApi($token, 'answerCallbackQuery', [
-            'callback_query_id' => $cbId,
-            'text'              => 'Admin only.',
-            'show_alert'        => true,
-        ]);
-        echo json_encode(['ok' => true]);
-        exit;
+    $envPath = getEnvConfigValue(['BINGO_DB_PATH']);
+    if ($envPath !== '') {
+        $candidates[] = $envPath;
     }
 
-    if (!preg_match('/^approve_tx:(\d+)$/i', $data, $m)) {
-        tgApi($token, 'answerCallbackQuery', [
-            'callback_query_id' => $cbId,
-            'text'              => 'Unsupported callback: ' . substr($data, 0, 80),
-            'show_alert'        => true,
-        ]);
-        echo json_encode(['ok' => true]);
-        exit;
+    if (is_dir('/var/data')) {
+        $candidates[] = '/var/data/smart_bingo.sqlite';
     }
 
-    try {
-        $pdo = getBingoPdo();
-        $res = approveDepositById($pdo, (int)$m[1]);
+    if (is_dir('/tmp')) {
+        $candidates[] = '/tmp/smart_bingo.sqlite';
+    }
 
-        if (!empty($res['already_processed'])) {
-            tgApi($token, 'answerCallbackQuery', [
-                'callback_query_id' => $cbId,
-                'text'              => 'Already ' . $res['status'],
-                'show_alert'        => true,
-            ]);
-            echo json_encode(['ok' => true]);
-            exit;
+    $candidates[] = __DIR__ . '/smart_bingo.sqlite';
+
+    $chosenPath = '';
+    foreach ($candidates as $candidate) {
+        $dir = dirname($candidate);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
         }
-
-        $amtStr   = number_format((float)$res['amount'], 2);
-        $afterStr = number_format((float)$res['after'], 2);
-
-        tgApi($token, 'answerCallbackQuery', [
-            'callback_query_id' => $cbId,
-            'text'              => "Approved +{$amtStr} ETB (Bal: {$afterStr})",
-            'show_alert'        => false,
-        ]);
-
-        if ($adminMsgId > 0) {
-            tgApi($token, 'editMessageText', [
-                'chat_id'      => $adminChat,
-                'message_id'   => $adminMsgId,
-                'text'         => ($origText !== '' ? $origText : 'Deposit') . "\n\n✅ APPROVED (+{$amtStr} ETB) | Balance: {$afterStr} ETB",
-                'reply_markup' => ['inline_keyboard' => []],
-            ]);
+        if (is_dir($dir) && is_writable($dir)) {
+            $chosenPath = $candidate;
+            break;
         }
-
-        tgApi($token, 'sendMessage', [
-            'chat_id' => $res['player_id'],
-            'text'    => "SMART BINGO — Deposit Approved\n\nCredited: +{$amtStr} ETB\nNew Balance: {$afterStr} ETB",
-        ]);
-
-        echo json_encode(['ok' => true, 'result' => $res]);
-    } catch (Throwable $e) {
-        error_log("approve_payment error: " . $e->getMessage());
-        tgApi($token, 'answerCallbackQuery', [
-            'callback_query_id' => $cbId,
-            'text'              => 'Approve error: ' . substr($e->getMessage(), 0, 140),
-            'show_alert'        => true,
-        ]);
-        echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
     }
-    exit;
+
+    if ($chosenPath === '') {
+        $chosenPath = __DIR__ . '/smart_bingo.sqlite';
+    }
+
+    $tmpDb = '/tmp/smart_bingo.sqlite';
+    if ($chosenPath !== $tmpDb && is_file($tmpDb) && !is_file($chosenPath)) {
+        @copy($tmpDb, $chosenPath);
+    }
+
+    return $chosenPath;
 }
 
-$txId = (int)($_POST['tx_id'] ?? $_GET['tx_id'] ?? 0);
-if ($txId > 0) {
-    try {
-        $pdo = getBingoPdo();
-        $res = approveDepositById($pdo, $txId);
-        echo json_encode(['ok' => true, 'result' => $res]);
-    } catch (Throwable $e) {
-        http_response_code(500);
-        echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
+function ensureBingoSchema(PDO $pdo, bool $isPgsql): void
+{
+    if ($isPgsql) {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS players (
+                telegram_id TEXT PRIMARY KEY,
+                chat_id     TEXT DEFAULT '',
+                first_name  TEXT NOT NULL DEFAULT 'Player',
+                username    TEXT DEFAULT '',
+                phone       TEXT DEFAULT '',
+                balance     DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS rooms (
+                id                  SERIAL PRIMARY KEY,
+                game_code           TEXT,
+                stake               DOUBLE PRECISION NOT NULL DEFAULT 10,
+                status              TEXT NOT NULL DEFAULT 'waiting',
+                created_at          BIGINT,
+                starts_at           BIGINT,
+                started_at          BIGINT,
+                draw_pool_json      TEXT,
+                called_numbers_json TEXT DEFAULT '[]',
+                winners_json        TEXT DEFAULT '[]'
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS room_players (
+                id            SERIAL PRIMARY KEY,
+                room_id       INTEGER NOT NULL,
+                telegram_id   TEXT NOT NULL,
+                first_name    TEXT DEFAULT 'Player',
+                player_number INTEGER NOT NULL,
+                stake_paid    DOUBLE PRECISION DEFAULT 0,
+                created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS balance_ledger (
+                id             SERIAL PRIMARY KEY,
+                telegram_id    TEXT NOT NULL,
+                room_id        INTEGER,
+                type           TEXT NOT NULL,
+                amount         DOUBLE PRECISION NOT NULL,
+                balance_before DOUBLE PRECISION NOT NULL,
+                balance_after  DOUBLE PRECISION NOT NULL,
+                note           TEXT DEFAULT '',
+                created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS game_winners (
+                id          SERIAL PRIMARY KEY,
+                room_id     INTEGER NOT NULL,
+                telegram_id TEXT NOT NULL,
+                winner_name TEXT DEFAULT 'Player',
+                prize       DOUBLE PRECISION NOT NULL DEFAULT 0,
+                created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS withdrawals (
+                id          SERIAL PRIMARY KEY,
+                telegram_id TEXT NOT NULL,
+                amount      DOUBLE PRECISION NOT NULL,
+                method      TEXT NOT NULL,
+                account     TEXT NOT NULL,
+                status      TEXT NOT NULL DEFAULT 'pending',
+                created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ");
+        return;
     }
-    exit;
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS players (
+            telegram_id TEXT PRIMARY KEY,
+            chat_id     TEXT DEFAULT '',
+            first_name  TEXT NOT NULL DEFAULT 'Player',
+            username    TEXT DEFAULT '',
+            phone       TEXT DEFAULT '',
+            balance     REAL NOT NULL DEFAULT 0.0,
+            created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS rooms (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            game_code           TEXT,
+            stake               REAL NOT NULL DEFAULT 10,
+            status              TEXT NOT NULL DEFAULT 'waiting',
+            created_at          INTEGER,
+            starts_at           INTEGER,
+            started_at          INTEGER,
+            draw_pool_json      TEXT,
+            called_numbers_json TEXT DEFAULT '[]',
+            winners_json        TEXT DEFAULT '[]'
+        )
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS room_players (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            room_id       INTEGER NOT NULL,
+            telegram_id   TEXT NOT NULL,
+            first_name    TEXT DEFAULT 'Player',
+            player_number INTEGER NOT NULL,
+            stake_paid    REAL DEFAULT 0,
+            created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS balance_ledger (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id    TEXT NOT NULL,
+            room_id        INTEGER,
+            type           TEXT NOT NULL,
+            amount         REAL NOT NULL,
+            balance_before REAL NOT NULL,
+            balance_after  REAL NOT NULL,
+            note           TEXT DEFAULT '',
+            created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS game_winners (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            room_id     INTEGER NOT NULL,
+            telegram_id TEXT NOT NULL,
+            winner_name TEXT DEFAULT 'Player',
+            prize       REAL NOT NULL DEFAULT 0,
+            created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS withdrawals (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            telegram_id TEXT NOT NULL,
+            amount      REAL NOT NULL,
+            method      TEXT NOT NULL,
+            account     TEXT NOT NULL,
+            status      TEXT NOT NULL DEFAULT 'pending',
+            created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    ");
 }
 
-echo json_encode(['ok' => true, 'endpoint' => 'approve_payment.php']);
+function getBingoPdo(): PDO
+{
+    static $pdo = null;
+    if ($pdo instanceof PDO) {
+        return $pdo;
+    }
+
+    $pgConfig = buildPgsqlDsnAndAuth();
+    if ($pgConfig !== null) {
+        $pdo = new PDO($pgConfig['dsn'], $pgConfig['user'], $pgConfig['pass'], [
+            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_PERSISTENT         => false,
+        ]);
+        ensureBingoSchema($pdo, true);
+        return $pdo;
+    }
+
+    $dbPath = resolveBingoDbPath();
+
+    $pdo = new PDO('sqlite:' . $dbPath, null, null, [
+        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+
+    $pdo->exec("PRAGMA journal_mode = WAL;");
+    $pdo->exec("PRAGMA synchronous = NORMAL;");
+    $pdo->exec("PRAGMA busy_timeout = 10000;");
+    $pdo->exec("PRAGMA temp_store = MEMORY;");
+
+    ensureBingoSchema($pdo, false);
+
+    return $pdo;
+}
+
+function getDb(): PDO
+{
+    return getBingoPdo();
+}
+
+function registerOrGetUser(int $telegramId, int $chatId, string $firstName, string $username = ''): array
+{
+    $pdo = getBingoPdo();
+    $tid = (string)$telegramId;
+    $cid = (string)$chatId;
+    $now = gmdate('Y-m-d H:i:s');
+
+    $stmt = $pdo->prepare("SELECT * FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+    $stmt->execute([$tid, $tid]);
+    $existing = $stmt->fetch();
+
+    if ($existing) {
+        $upd = $pdo->prepare("
+            UPDATE players
+            SET chat_id = ?,
+                first_name = ?,
+                username = ?,
+                updated_at = ?
+            WHERE CAST(telegram_id AS TEXT) = ?
+        ");
+        $upd->execute([
+            $cid,
+            $firstName !== '' ? $firstName : $existing['first_name'],
+            $username,
+            $now,
+            $existing['telegram_id'],
+        ]);
+        return $existing;
+    }
+
+    $ins = $pdo->prepare("
+        INSERT INTO players (telegram_id, chat_id, first_name, username, phone, balance, created_at, updated_at)
+        VALUES (?, ?, ?, ?, '', 0.0, ?, ?)
+    ");
+    $ins->execute([
+        $tid,
+        $cid,
+        $firstName !== '' ? $firstName : 'Player',
+        $username,
+        $now,
+        $now,
+    ]);
+
+    $stmt->execute([$tid, $tid]);
+    return $stmt->fetch() ?: [];
+}
