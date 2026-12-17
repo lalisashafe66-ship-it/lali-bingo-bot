@@ -51,18 +51,53 @@ function tableExistsCompat(PDO $pdo, string $table): bool {
     return (bool)$stmt->fetchColumn();
 }
 
+function resetAbortedTransaction(PDO $pdo): void {
+    for ($i = 0; $i < 5; $i++) {
+        if (!$pdo->inTransaction()) {
+            break;
+        }
+        try {
+            $pdo->rollBack();
+        } catch (Throwable $e) {
+            break;
+        }
+    }
+}
+
+function getPlayerColumnMeta(PDO $pdo): array {
+    $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+    if ($driver === 'pgsql') {
+        $stmt = $pdo->query("
+            SELECT column_name, is_nullable, column_default
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'players'
+        ");
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    } else {
+        $stmt = $pdo->query("PRAGMA table_info(players)");
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+    $meta = [];
+    foreach ($rows as $r) {
+        $name = (string)($r['column_name'] ?? $r['name'] ?? '');
+        if ($name !== '') {
+            $meta[$name] = $r;
+        }
+    }
+    return $meta;
+}
+
 function approveDepositById(PDO $pdo, int $txId): array {
     if ($txId <= 0) {
         throw new InvalidArgumentException("Invalid transaction ID: {$txId}");
     }
 
-    while ($pdo->inTransaction()) {
-        $pdo->rollBack();
-    }
-
+    resetAbortedTransaction($pdo);
     $pdo->beginTransaction();
+
     try {
-        $stmt = $pdo->prepare("SELECT id, telegram_id, amount, status FROM transactions WHERE id = ? LIMIT 1");
+        // 1. Lock the transaction row
+        $stmt = $pdo->prepare("SELECT id, telegram_id, amount, status FROM transactions WHERE id = ? LIMIT 1 FOR UPDATE");
         $stmt->execute([$txId]);
         $tx = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -84,18 +119,51 @@ function approveDepositById(PDO $pdo, int $txId): array {
 
         $ts = gmdate('Y-m-d H:i:s');
 
-        // FIX: Search by BOTH telegram_id and chat_id
-        $pStmt = $pdo->prepare("SELECT telegram_id, balance, chat_id FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+        // 2. Find player
+        $pStmt = $pdo->prepare("
+            SELECT telegram_id, balance, chat_id
+            FROM players
+            WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?
+            LIMIT 1
+        ");
         $pStmt->execute([$playerId, $playerId]);
         $player = $pStmt->fetch(PDO::FETCH_ASSOC);
 
+        $canonicalId = $playerId;
+
         if (!$player) {
-            $pdo->prepare("
-                INSERT INTO players (telegram_id, chat_id, first_name, balance, created_at, updated_at)
-                VALUES (?, ?, 'Player', 0.0, ?, ?)
-            ")->execute([$playerId, $playerId, $ts, $ts]);
+            // Create player inside a savepoint so schema surprises don't abort the whole transaction
+            $pdo->exec("SAVEPOINT sp_create_player");
+            try {
+                $colMeta = getPlayerColumnMeta($pdo);
+
+                $insertCols = ['telegram_id', 'chat_id', 'first_name', 'balance'];
+                $insertVals = [$playerId, $playerId, 'Player', 0.0];
+
+                if (isset($colMeta['phone'])) {
+                    $insertCols[] = 'phone';
+                    $insertVals[] = 'WebUser';
+                }
+                if (isset($colMeta['created_at'])) {
+                    $insertCols[] = 'created_at';
+                    $insertVals[] = $ts;
+                }
+                if (isset($colMeta['updated_at'])) {
+                    $insertCols[] = 'updated_at';
+                    $insertVals[] = $ts;
+                }
+
+                $colSql = implode(', ', $insertCols);
+                $phSql  = implode(', ', array_fill(0, count($insertCols), '?'));
+                $pdo->prepare("INSERT INTO players ({$colSql}) VALUES ({$phSql})")
+                    ->execute($insertVals);
+
+                $pdo->exec("RELEASE SAVEPOINT sp_create_player");
+            } catch (Throwable $insErr) {
+                $pdo->exec("ROLLBACK TO SAVEPOINT sp_create_player");
+                throw new RuntimeException("Failed to create player {$playerId}: " . $insErr->getMessage(), 0, $insErr);
+            }
             $before = 0.0;
-            $canonicalId = $playerId;
         } else {
             $canonicalId = trim((string)$player['telegram_id']);
             $before = round((float)($player['balance'] ?? 0.0), 2);
@@ -105,36 +173,51 @@ function approveDepositById(PDO $pdo, int $txId): array {
             }
         }
 
-        $after = round($before + $amount, 2);
+        // 3. Credit balance atomically
+        $upd = $pdo->prepare("
+            UPDATE players
+            SET balance = ROUND((balance + ?)::numeric, 2), updated_at = ?
+            WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?
+            RETURNING balance
+        ");
+        $upd->execute([$amount, $ts, $canonicalId, $canonicalId]);
+        $afterFromDb = $upd->fetchColumn();
+        $after = ($afterFromDb !== false && $afterFromDb !== null)
+            ? round((float)$afterFromDb, 2)
+            : round($before + $amount, 2);
 
-        // FIX: Update balance where either telegram_id or chat_id matches
-        $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?")
-            ->execute([$after, $ts, $canonicalId, $canonicalId]);
-
+        // 4. Mark transaction approved
         $pdo->prepare("UPDATE transactions SET status = 'approved' WHERE id = ?")
             ->execute([$txId]);
 
+        // 5. Ledger insert in savepoint (never block approval)
         if (tableExistsCompat($pdo, 'balance_ledger')) {
-            $pdo->prepare("
-                INSERT INTO balance_ledger (telegram_id, room_id, type, amount, balance_before, balance_after, note, created_at)
-                VALUES (?, NULL, 'deposit', ?, ?, ?, ?, ?)
-            ")->execute([$canonicalId, $amount, $before, $after, "Deposit #{$txId} approved", $ts]);
+            $pdo->exec("SAVEPOINT sp_ledger");
+            try {
+                $pdo->prepare("
+                    INSERT INTO balance_ledger
+                        (telegram_id, room_id, type, amount, balance_before, balance_after, note, created_at)
+                    VALUES (?, NULL, 'deposit', ?, ?, ?, ?, ?)
+                ")->execute([$canonicalId, $amount, $before, $after, "Deposit #{$txId} approved", $ts]);
+                $pdo->exec("RELEASE SAVEPOINT sp_ledger");
+            } catch (Throwable $ledgerErr) {
+                $pdo->exec("ROLLBACK TO SAVEPOINT sp_ledger");
+                error_log("balance_ledger insert skipped for tx {$txId}: " . $ledgerErr->getMessage());
+            }
         }
 
         $pdo->commit();
 
         return [
-            'ok'          => true,
-            'tx_id'       => $txId,
-            'player_id'   => $canonicalId,
-            'amount'      => $amount,
-            'before'      => $before,
-            'after'       => $after,
+            'ok'        => true,
+            'tx_id'     => $txId,
+            'player_id' => $canonicalId,
+            'amount'    => $amount,
+            'before'    => $before,
+            'after'     => $after,
         ];
     } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
+        resetAbortedTransaction($pdo);
         throw $e;
     }
 }
