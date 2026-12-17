@@ -1566,14 +1566,12 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                 'show_alert'        => false,
             ]);
 
-            // Send the exact promo to the admin immediately so you can verify
             sendPlayerNotification($pdo, $token, $adminId, $promoText, [
                 'inline_keyboard' => [[
                     ['text' => '🎮 Play Smart Bingo', 'web_app' => ['url' => $webAppUrl]],
                 ]],
             ]);
 
-            // Send batch of 50 players quickly
             $res = broadcastCustomMessage($pdo, $token, 'all', $promoText, $webAppUrl, 50, 0);
 
             $replyText = "📢 SMART BINGO Custom Promo Broadcast\n\n"
@@ -2084,44 +2082,65 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
             $ts = nowTimestampText();
 
             if ($isApprove) {
-                $pdo->beginTransaction();
-
+                // 1. Fetch player BEFORE starting transaction
+                clearAbortedPdo($pdo);
                 $pStmt = $pdo->prepare("SELECT telegram_id, balance, chat_id FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
                 $pStmt->execute([$targetPlayerId, $targetPlayerId]);
                 $pRow = $pStmt->fetch(PDO::FETCH_ASSOC);
 
                 if (!$pRow) {
-                    $pdo->prepare("INSERT INTO players (telegram_id, chat_id, first_name, balance, created_at, updated_at) VALUES (?, ?, 'Player', 0.00, ?, ?)")
-                        ->execute([$targetPlayerId, $targetPlayerId, $ts, $ts]);
-                    $before = 0.00;
                     $canonicalPlayerId = $targetPlayerId;
+                    $before = 0.00;
                 } else {
                     $canonicalPlayerId = (string)$pRow['telegram_id'];
                     $before = round((float)($pRow['balance'] ?? 0.00), 2);
-                    if (trim((string)($pRow['chat_id'] ?? '')) === '') {
-                        $pdo->prepare("UPDATE players SET chat_id = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
-                            ->execute([$targetPlayerId, $ts, $canonicalPlayerId]);
-                    }
                 }
 
-                $promoCfg = getActiveDepositPromo($pdo);
+                // 2. Evaluate promo BEFORE opening transaction (in its own try/catch so promo errors never block approval)
                 $promoBonus = 0.00;
-                if (!empty($promoCfg['active']) && isPlayerEligibleForPromo($pdo, $canonicalPlayerId, (string)$promoCfg['target_group'], $before)) {
-                    $promoBonus = calculateTieredDepositBonus($amount);
+                try {
+                    $promoCfg = getActiveDepositPromo($pdo);
+                    if (!empty($promoCfg['active'])
+                        && isPlayerEligibleForPromo($pdo, $canonicalPlayerId, (string)$promoCfg['target_group'], $before)
+                    ) {
+                        $promoBonus = calculateTieredDepositBonus($amount);
+                    }
+                } catch (Throwable $promoErr) {
+                    clearAbortedPdo($pdo);
+                    error_log("Deposit promo check skipped for tx {$recId}: " . $promoErr->getMessage());
+                    $promoBonus = 0.00;
                 }
 
                 $after = round($before + $amount, 2);
                 $finalAfter = round($after + $promoBonus, 2);
 
-                $updBal = $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?");
-                $updBal->execute([$finalAfter, $ts, $canonicalPlayerId, $canonicalPlayerId]);
+                // 3. Now open the transaction for ONLY the critical writes
+                clearAbortedPdo($pdo);
+                $pdo->beginTransaction();
+                try {
+                    if (!$pRow) {
+                        $pdo->prepare("INSERT INTO players (telegram_id, chat_id, first_name, balance, created_at, updated_at) VALUES (?, ?, 'Player', 0.00, ?, ?)")
+                            ->execute([$targetPlayerId, $targetPlayerId, $ts, $ts]);
+                    } elseif (trim((string)($pRow['chat_id'] ?? '')) === '') {
+                        $pdo->prepare("UPDATE players SET chat_id = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ?")
+                            ->execute([$targetPlayerId, $ts, $canonicalPlayerId]);
+                    }
 
-                if ($depTable !== null && $recId > 0) {
-                    $pdo->prepare("UPDATE {$depTable} SET status = 'approved', amount = ? WHERE id = ?")->execute([$amount, $recId]);
+                    $updBal = $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?");
+                    $updBal->execute([$finalAfter, $ts, $canonicalPlayerId, $canonicalPlayerId]);
+
+                    if ($depTable !== null && $recId > 0) {
+                        $pdo->prepare("UPDATE {$depTable} SET status = 'approved', amount = ? WHERE id = ?")
+                            ->execute([$amount, $recId]);
+                    }
+
+                    $pdo->commit();
+                } catch (Throwable $txErr) {
+                    clearAbortedPdo($pdo);
+                    throw new RuntimeException("Deposit approval failed: " . $txErr->getMessage(), 0, $txErr);
                 }
 
-                $pdo->commit();
-
+                // 4. Ledger entries AFTER commit (non-critical, wrapped internally)
                 addLedger($pdo, $canonicalPlayerId, null, 'deposit', $amount, $before, $after, "Deposit approved by admin");
                 if ($promoBonus > 0) {
                     addLedger(
@@ -2146,11 +2165,17 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                               . ($promoBonus > 0 ? "Deposit Promo Bonus: +" . number_format($promoBonus, 2) . " ETB\n" : "")
                               . "New Balance: " . number_format($finalAfter, 2) . " ETB";
             } else {
+                clearAbortedPdo($pdo);
                 $pdo->beginTransaction();
-                if ($depTable !== null && $recId > 0) {
-                    $pdo->prepare("UPDATE {$depTable} SET status = 'rejected' WHERE id = ?")->execute([$recId]);
+                try {
+                    if ($depTable !== null && $recId > 0) {
+                        $pdo->prepare("UPDATE {$depTable} SET status = 'rejected' WHERE id = ?")->execute([$recId]);
+                    }
+                    $pdo->commit();
+                } catch (Throwable $txErr) {
+                    clearAbortedPdo($pdo);
+                    throw $txErr;
                 }
-                $pdo->commit();
 
                 $toastText    = "Rejected deposit";
                 $statusLabel  = "\n\n❌ REJECTED by Admin";
@@ -2194,14 +2219,20 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
             $ts = nowTimestampText();
 
             if ($isApprove) {
+                clearAbortedPdo($pdo);
                 $pdo->beginTransaction();
-                if ($recId > 0 && $hasWithdrawals) {
-                    $pdo->prepare("UPDATE withdrawals SET status = 'approved' WHERE id = ?")->execute([$recId]);
+                try {
+                    if ($recId > 0 && $hasWithdrawals) {
+                        $pdo->prepare("UPDATE withdrawals SET status = 'approved' WHERE id = ?")->execute([$recId]);
+                    }
+                    $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+                    $bStmt->execute([$targetPlayerId, $targetPlayerId]);
+                    $curBal = round((float)($bStmt->fetchColumn() ?: 0.0), 2);
+                    $pdo->commit();
+                } catch (Throwable $txErr) {
+                    clearAbortedPdo($pdo);
+                    throw $txErr;
                 }
-                $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
-                $bStmt->execute([$targetPlayerId, $targetPlayerId]);
-                $curBal = round((float)($bStmt->fetchColumn() ?: 0.0), 2);
-                $pdo->commit();
 
                 $toastText    = "Approved withdrawal";
                 $statusLabel  = "\n\n✅ WITHDRAWAL APPROVED";
@@ -2209,19 +2240,25 @@ if (isset($update['callback_query']) && is_array($update['callback_query'])) {
                               . "Approved Amount: " . number_format($amount, 2) . " ETB\n"
                               . "Current Balance: " . number_format($curBal, 2) . " ETB";
             } else {
+                clearAbortedPdo($pdo);
                 $pdo->beginTransaction();
-                $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
-                $bStmt->execute([$targetPlayerId, $targetPlayerId]);
-                $before = round((float)($bStmt->fetchColumn() ?: 0.0), 2);
-                $after  = round($before + $amount, 2);
+                try {
+                    $bStmt = $pdo->prepare("SELECT balance FROM players WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ? LIMIT 1");
+                    $bStmt->execute([$targetPlayerId, $targetPlayerId]);
+                    $before = round((float)($bStmt->fetchColumn() ?: 0.0), 2);
+                    $after  = round($before + $amount, 2);
 
-                $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?")
-                    ->execute([$after, $ts, $targetPlayerId, $targetPlayerId]);
+                    $pdo->prepare("UPDATE players SET balance = ?, updated_at = ? WHERE CAST(telegram_id AS TEXT) = ? OR CAST(chat_id AS TEXT) = ?")
+                        ->execute([$after, $ts, $targetPlayerId, $targetPlayerId]);
 
-                if ($recId > 0 && $hasWithdrawals) {
-                    $pdo->prepare("UPDATE withdrawals SET status = 'rejected' WHERE id = ?")->execute([$recId]);
+                    if ($recId > 0 && $hasWithdrawals) {
+                        $pdo->prepare("UPDATE withdrawals SET status = 'rejected' WHERE id = ?")->execute([$recId]);
+                    }
+                    $pdo->commit();
+                } catch (Throwable $txErr) {
+                    clearAbortedPdo($pdo);
+                    throw $txErr;
                 }
-                $pdo->commit();
 
                 addLedger($pdo, $targetPlayerId, null, 'withdrawal_refund', $amount, $before, $after, "Withdrawal rejected & refunded");
 
@@ -2331,24 +2368,30 @@ try {
         $txRef = 'TG-' . strtoupper(bin2hex(random_bytes(4)));
         $ts = nowTimestampText();
 
+        clearAbortedPdo($pdo);
         $pdo->beginTransaction();
-        if (isPostgresPdo($pdo)) {
-            $ins = $pdo->prepare("
-                INSERT INTO transactions (telegram_id, tx_reference, amount, source, status, created_at, full_message)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?)
-                RETURNING id
-            ");
-            $ins->execute([(string)$userId, $txRef, $amount, 'tg_deposit:' . $methodKey, $ts, $text]);
-            $txId = (int)($ins->fetchColumn() ?: 0);
-        } else {
-            $ins = $pdo->prepare("
-                INSERT INTO transactions (telegram_id, tx_reference, amount, source, status, created_at, full_message)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?)
-            ");
-            $ins->execute([(string)$userId, $txRef, $amount, 'tg_deposit:' . $methodKey, $ts, $text]);
-            $txId = (int)$pdo->lastInsertId();
+        try {
+            if (isPostgresPdo($pdo)) {
+                $ins = $pdo->prepare("
+                    INSERT INTO transactions (telegram_id, tx_reference, amount, source, status, created_at, full_message)
+                    VALUES (?, ?, ?, ?, 'pending', ?, ?)
+                    RETURNING id
+                ");
+                $ins->execute([(string)$userId, $txRef, $amount, 'tg_deposit:' . $methodKey, $ts, $text]);
+                $txId = (int)($ins->fetchColumn() ?: 0);
+            } else {
+                $ins = $pdo->prepare("
+                    INSERT INTO transactions (telegram_id, tx_reference, amount, source, status, created_at, full_message)
+                    VALUES (?, ?, ?, ?, 'pending', ?, ?)
+                ");
+                $ins->execute([(string)$userId, $txRef, $amount, 'tg_deposit:' . $methodKey, $ts, $text]);
+                $txId = (int)$pdo->lastInsertId();
+            }
+            $pdo->commit();
+        } catch (Throwable $txErr) {
+            clearAbortedPdo($pdo);
+            throw $txErr;
         }
-        $pdo->commit();
 
         setUserBotState($pdo, (string)$userId, '');
         addLedger($pdo, (string)$userId, null, 'deposit_pending', $amount, $balanceNum, $balanceNum, "Pending {$methodLabel} deposit (#{$txId})");
